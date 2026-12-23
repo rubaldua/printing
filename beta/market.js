@@ -32,11 +32,16 @@ const ago = (days) => (days <= 0 ? 'today' : days === 1 ? '1 day ago' : days + '
 const dayKey = (s) => { const d = new Date(s); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 function dayLabel(k) { const t = dayKey(new Date().toISOString()), y = dayKey(new Date(Date.now() - 864e5).toISOString()); return k === t ? 'Today' : k === y ? 'Yesterday' : fdate(k); }
 // all photos, newest first, grouped by upload day
-function byDay(r) {
-  const all = [].concat(...r.trips.map((t) => t.photos)).sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0)), g = [];
+// first: photos shown ahead of the days (the ones that came back), left out of their own day
+function byDay(r, first) {
+  first = first || [];
+  const all = [].concat(...r.trips.map((t) => t.photos)).filter((p) => !first.includes(p)).sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0)), g = [];
   all.forEach((p) => { const k = dayKey(p.created_at); if (!g.length || g[g.length - 1].k !== k) g.push({ k, photos: [] }); g[g.length - 1].photos.push(p); });
-  MQ = { ids: all.map((p) => p.id) }; return g;
+  MQ = { ids: first.concat(all).map((p) => p.id) }; return g;
 }
+// photos whose design was deleted: they wait for a new decision, ahead of everything else under New
+const cameBack = (r) => [].concat(...r.trips.map((t) => t.photos)).filter((p) => p.came_back).sort((a, b) => (a.returned_at < b.returned_at ? 1 : a.returned_at > b.returned_at ? -1 : 0));
+const BACKMARK = '<span class="mk back">Came back</span>';
 // the small mark on a photo: what became of it
 function mMark(p) {
   if (p.state === 'rejected') return '<span class="mk no" title="Rejected"></span>';
@@ -48,8 +53,8 @@ function mMark(p) {
 }
 function mThumb(p, marks) {
   const picked = MK.sel && MK.sel.has(p.id);
-  return MK.sel ? `<button type="button" class="mph ${picked ? 'picked' : ''}" data-act="mPick" data-id="${p.id}">${img(p.thumb)}<span class="tick">${picked ? '\u2713' : ''}</span></button>`
-    : `<a class="mph" href="#/mphoto/${p.id}" draggable="false">${img(p.thumb)}${marks ? mMark(p) : ''}${p.state === 'sonu' ? `<span class="tk ${p.opened_at ? 'seen' : ''}">\u2713\u2713</span>` : ''}${p.sample ? `<span class="inset">${img(p.sample)}</span>` : ''}</a>`;
+  return MK.sel ? `<button type="button" class="mph ${picked ? 'picked' : ''}" data-act="mPick" data-id="${p.id}">${img(p.thumb)}${p.came_back ? BACKMARK : ''}<span class="tick">${picked ? '\u2713' : ''}</span></button>`
+    : `<a class="mph" href="#/mphoto/${p.id}" draggable="false">${img(p.thumb)}${p.came_back ? BACKMARK : (marks ? mMark(p) : '')}${p.state === 'sonu' ? `<span class="tk ${p.opened_at ? 'seen' : ''}">\u2713\u2713</span>` : ''}${p.sample ? `<span class="inset">${img(p.sample)}</span>` : ''}</a>`;
 }
 const dayBlocks = (groups, marks) => groups.map((g) => `<section class="day" id="day_${g.k}"><h3>${dayLabel(g.k)} <span class="mute small">\u00B7 ${g.photos.length} ${g.photos.length === 1 ? 'photo' : 'photos'}</span></h3><div class="mgrid">${g.photos.map((p) => mThumb(p, marks)).join('')}</div></section>`).join('');
 PAGES.market = async (view, _a, alive) => {
@@ -57,12 +62,13 @@ PAGES.market = async (view, _a, alive) => {
   const mgr = isMgr(); if (!mgr) MK.state = 'new';
   const r = await rpc('market_list', { p_state: MK.state }); if (!alive()) return; MK.list = r;
   if (!canTick()) mkTickOff();
-  const groups = byDay(r), to = briefTo(), C = [['new', 'New'], ['sonu', 'With ' + (to ? firstName(to.name) : 'employee')], ['printer', 'With printer'], ['sample', 'Sample waiting'], ['done', 'Done']];
+  const back = MK.state === 'new' ? cameBack(r) : [], groups = byDay(r, back), to = briefTo(), C = [['new', 'New'], ['sonu', 'With ' + (to ? firstName(to.name) : 'employee')], ['printer', 'With printer'], ['sample', 'Sample waiting'], ['done', 'Done']];
   const n = MK.sel ? MK.sel.size : 0;
   view.innerHTML = (mgr ? `<div class="chips">${C.map(([k, l]) => `<button class="chip" data-s="${k}">${l} (${r.counts[k] || 0})</button>`).join('')}</div>` : '') +
     (!mgr && !S.me.can_market ? '<p class="small mute" style="margin:0 0 10px">You see the photos you added that are still waiting for a decision. Tap + to add more.</p>' : '') +
-    (canTick() && groups.length ? `<div class="row" style="margin-bottom:10px"><span class="grow small mute">${MK.sel ? 'Tap the photos to tick them.' : 'Tap a photo to open it. Hold one to tick several.'}</span><button class="btn small soft" data-act="mSelect">${MK.sel ? 'Cancel' : 'Select several'}</button></div>` : '') +
-    (groups.length ? dayBlocks(groups, MK.state !== 'new')
+    (canTick() && (groups.length || back.length) ? `<div class="row" style="margin-bottom:10px"><span class="grow small mute">${MK.sel ? 'Tap the photos to tick them.' : 'Tap a photo to open it. Hold one to tick several.'}</span><button class="btn small soft" data-act="mSelect">${MK.sel ? 'Cancel' : 'Select several'}</button></div>` : '') +
+    (back.length ? `<section class="day"><h3>Came back <span class="mute small">\u00B7 ${back.length} ${back.length === 1 ? 'photo' : 'photos'}, the design made from ${back.length === 1 ? 'it' : 'them'} was deleted</span></h3><div class="mgrid">${back.map((p) => mThumb(p, false)).join('')}</div></section>` : '') +
+    (groups.length ? dayBlocks(groups, MK.state !== 'new') : back.length ? ''
       : `<div class="empty"><b>${MK.state === 'new' ? 'No market photos waiting' : 'Nothing in this list'}</b>${MK.state === 'new' ? 'Share photos from your gallery to Printing and choose "Market photos", or tap +.' : ''}</div>`) +
     (MK.sel ? `<div class="selbar">${mgr ? `<button class="btn grow" data-act="mGiveSheet" ${n ? '' : 'disabled'}>Give to ${esc(to ? firstName(to.name) : 'employee')} (${n})</button><button class="btn line" data-act="mRejectSel" ${n ? '' : 'disabled'}>Reject (${n})</button>`
       : `<button class="btn grow" data-act="mForwardSheet" ${n ? '' : 'disabled'}>Send to printer (${n})</button>`}</div>` : '');
@@ -128,15 +134,23 @@ function marketSheet(shots) {
   sheet(`<h2>${shots.length} market ${shots.length === 1 ? 'photo' : 'photos'}</h2><div class="minis">${shots.slice(0, 8).map((p) => `<span class="mini"><img src="${p.prev}" alt=""></span>`).join('')}${shots.length > 8 ? `<span class="mini more">+${shots.length - 8}</span>` : ''}</div>
     <p class="small mute">They are saved under today's date, for the bosses to decide on.</p><button class="btn full" data-act="marketSave">Save market photos</button>`);
 }
+// Each photo is saved as soon as it is up, so what was sent is kept whatever happens, and the rest carries on by itself.
 ACT.marketSave = (btn) => busy(btn, async () => {
+  const items = MSHOTS, n = items.length, left = () => items.filter((p) => !p.saved); if (!n) return;
   try {
-    const out = [];
-    for (let i = 0; i < MSHOTS.length; i++) { btn.textContent = `Uploading photo ${i + 1} of ${MSHOTS.length}...`; const ph = await uploadShot(MSHOTS[i]); out.push({ path: ph.path, thumb_path: ph.thumb_path }); }
-    await rpc('market_add', { p_trip: null, p_trip_name: null, p_photos: out });
+    await upRun(btn, n, async (job) => {
+      for (const p of left()) {
+        const k = n - left().length; job.tick(k, `Uploading photo ${k + 1} of ${n}...`);
+        const ph = await uploadShot(p);
+        await within(UP.limit.save, rpc('market_add', { p_trip: null, p_trip_name: null, p_photos: [{ path: ph.path, thumb_path: ph.thumb_path }] }));
+        p.saved = true; URL.revokeObjectURL(p.url);
+      }
+      job.tick(n);
+    }, () => { if (!document.contains(btn)) { items.forEach((p) => { if (!p.saved) URL.revokeObjectURL(p.url); }); if (MSHOTS === items) MSHOTS = []; } });
   } finally { if (document.contains(btn)) btn.textContent = 'Save market photos'; }
-  MSHOTS.forEach((p) => URL.revokeObjectURL(p.url)); const n = MSHOTS.length; MSHOTS = [];
-  closeSheet(); await settle(); MK.state = 'new'; toast(`${n} market ${n === 1 ? 'photo' : 'photos'} saved.`); refreshMe();
-  if (current === 'market') route(); else location.hash = '#/market';
+  const here = document.contains(btn); if (MSHOTS === items) MSHOTS = [];
+  toast(`${n} market ${n === 1 ? 'photo' : 'photos'} saved.`); refreshMe();
+  if (here) { closeSheet(); await settle(); MK.state = 'new'; if (current === 'market') route(); else location.hash = '#/market'; } else upLanded();
 });
 
 // ------------------------------------------------------------------ one market photo
@@ -200,6 +214,7 @@ function drawMphoto(view) {
     <div class="card"><div class="row"><div class="grow bold">${MSTATE[m.state]}</div>${m.state === 'rejected' ? '<span class="mk no inline"></span>' : ''}</div>
     <div class="small mute" style="margin-top:4px">Uploaded by ${esc(m.by || '')} \u00B7 ${fdate(m.created_at)}</div></div>`;
   if (m.state === 'new') {
+    if (m.came_back) h += `<div class="banner info"><b>Came back</b>The design made from this photo was deleted on ${fdate(m.returned_at)}. ${m.can_decide ? 'Decide again: give it to someone or reject it.' : 'It waits for a new decision.'}</div>`;
     h += m.can_decide ? `<div class="card"><div class="row wrap"><button class="btn grow" data-act="mGiveSheet">Give to ${esc(to ? firstName(to.name) : 'employee')}</button><button class="btn line" data-act="mReject" style="color:var(--red);border-color:var(--red)">Reject</button></div></div>`
       : (isBriefLogin() ? '<div class="card"><button class="btn full" data-act="mForwardSheet">Send to printer</button><div class="small mute" style="margin-top:8px">You take this photo up yourself and send it on. The bosses will see that you did.</div></div>'
         : '<div class="banner warn"><b>Waiting for a decision</b>An owner or boss will give it to someone or reject it.</div>');

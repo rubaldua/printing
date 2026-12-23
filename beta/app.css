@@ -315,3 +315,15 @@ label.check input { flex: none; }
 .newser { background: #f3f5f8; border-radius: 12px; padding: 10px; margin: 0 0 12px; } #sheet .box > .newser { background: none; padding: 0; }
 .acts.col { display: flex; flex-direction: column; gap: 6px; grid-template-columns: none; } .acts.col .btn { padding: 7px 12px; font-size: 13px; }
 dd .refrow { display: flex; align-items: center; gap: 10px; }
+
+/* 1.7: the upload bar under the top bar, and the Came back mark */
+#upbar { position: sticky; top: 54px; z-index: 19; background: #1b2430; color: #fff; font-size: 13.5px; }
+#testbar ~ #upbar { top: 92px; }
+#upbar .r { display: flex; align-items: center; gap: 9px; padding: 8px 10px 8px 14px; min-height: 22px; }
+#upbar .t { flex: 1; min-width: 0; } #upbar .m { opacity: .7; }
+#upbar .sp { flex: none; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%; animation: sp .8s linear infinite; }
+#upbar button { flex: none; border: 0; border-radius: 999px; background: #fff; color: #1b2430; font-size: 12.5px; font-weight: 650; padding: 6px 12px; }
+#upbar button.x { background: rgba(255,255,255,.16); color: #fff; width: 30px; height: 30px; padding: 0; }
+#upbar .l { height: 3px; background: rgba(255,255,255,.18); } #upbar .l i { display: block; height: 3px; background: #53bdeb; transition: width .3s; }
+#upbar.wait { background: #8a5a00; } #upbar.stopped { background: var(--red); } #upbar.stopped .l i, #upbar.wait .l i { background: #fff; }
+.mk.back { background: #c2410c; font-size: 10.5px; }
