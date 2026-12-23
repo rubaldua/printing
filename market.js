@@ -7,7 +7,7 @@ function menuItems() {
   if (r === 'printer') return [['mine', 'My designs'], ['requests', 'Requests', n.requests], ['pseries', 'Series'], ['alerts', 'Alerts', n.unseen], ['more', 'Settings']];
   const it = [['library', 'Library']];
   if (isMgr()) it.push(['approvals', 'Approvals', n.approvals]);
-  if (r !== 'viewer') it.push(['todo', 'To-Do', n.todo], ['market', 'Market photos', n.market_new], ['gallery', 'Gallery']);
+  if (r !== 'viewer') { it.push(['todo', 'To-Do', n.todo_new != null ? n.todo_new : n.todo, n.todo_follow], ['market', 'Market photos', n.market_new]); if (isMgr() || n.can_market) it.push(['gallery', 'Gallery']); }   // the gallery goes with seeing market photos
   it.push(['noseries', 'Series pending', n.noseries], ['printers', 'Printers'], ['archive', 'Archive']);
   if (r === 'employee') it.push(['mine', 'My uploads']);
   it.push(['alerts', 'Alerts', n.unseen], ['more', 'Settings']);
@@ -15,7 +15,7 @@ function menuItems() {
 }
 ACT.drawer = () => {
   let d = $('#drawer'); if (!d) { d = document.createElement('div'); d.id = 'drawer'; document.body.appendChild(d); d.onclick = (e) => { if (e.target === d || e.target.closest('a')) closeDrawer(); }; }
-  d.innerHTML = `<nav><div class="who2"><b>${esc(S.me.name)}</b><span>${esc(S.me.printer || 'Dua Garments')}</span></div>${menuItems().map(([k, l, b]) => `<a href="#/${k}" class="${current === k ? 'on' : ''}">${l}${b ? `<span class="dot">${b}</span>` : ''}</a>`).join('')}</nav>`;
+  d.innerHTML = `<nav><div class="who2"><b>${esc(S.me.name)}</b><span>${esc(S.me.printer || 'Dua Garments')}</span></div>${menuItems().map(([k, l, b, y]) => `<a href="#/${k}" class="${current === k ? 'on' : ''}">${l}${b ? `<span class="dot">${b}</span>` : ''}${y ? `<span class="dot amber">${y}</span>` : ''}</a>`).join('')}</nav>`;
   d.hidden = false; requestAnimationFrame(() => d.classList.add('open'));
 };
 function closeDrawer() { const d = $('#drawer'); if (!d || d.hidden) return; d.classList.remove('open'); setTimeout(() => { d.hidden = true; }, 180); }
@@ -60,6 +60,7 @@ PAGES.market = async (view, _a, alive) => {
   const groups = byDay(r), to = briefTo(), C = [['new', 'New'], ['sonu', 'With ' + (to ? firstName(to.name) : 'employee')], ['printer', 'With printer'], ['sample', 'Sample waiting'], ['done', 'Done']];
   const n = MK.sel ? MK.sel.size : 0;
   view.innerHTML = (mgr ? `<div class="chips">${C.map(([k, l]) => `<button class="chip" data-s="${k}">${l} (${r.counts[k] || 0})</button>`).join('')}</div>` : '') +
+    (!mgr && !S.me.can_market ? '<p class="small mute" style="margin:0 0 10px">You see the photos you added that are still waiting for a decision. Tap + to add more.</p>' : '') +
     (canTick() && groups.length ? `<div class="row" style="margin-bottom:10px"><span class="grow small mute">${MK.sel ? 'Tap the photos to tick them.' : 'Tap a photo to open it. Hold one to tick several.'}</span><button class="btn small soft" data-act="mSelect">${MK.sel ? 'Cancel' : 'Select several'}</button></div>` : '') +
     (groups.length ? dayBlocks(groups, MK.state !== 'new')
       : `<div class="empty"><b>${MK.state === 'new' ? 'No market photos waiting' : 'Nothing in this list'}</b>${MK.state === 'new' ? 'Share photos from your gallery to Printing and choose "Market photos", or tap +.' : ''}</div>`) +
@@ -94,6 +95,7 @@ document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.targ
 
 // the gallery: every market photo, whatever became of it; the chips jump to a month
 PAGES.gallery = async (view, _a, alive) => {
+  if (!isMgr() && !S.me.can_market) { location.hash = home(); return; }
   setTop('Gallery');
   const r = await rpc('market_list', { p_state: 'all' }); if (!alive()) return; mkTickOff();
   const groups = byDay(r), months = []; groups.forEach((g) => { const m = g.k.slice(0, 7); if (!months.some((x) => x.m === m)) months.push({ m, k: g.k }); });
@@ -215,7 +217,7 @@ function drawMphoto(view) {
     h += `<div class="card"><h3>Printers</h3>${m.requests.length ? `<div class="list flat">${m.requests.map((r) => `<div class="item ${lateClass(r)}"><div class="grow"><div class="t">${esc(r.printer)} <span class="pill">${esc(r.code || '')}</span></div>
         <div class="s">${RSTATE[r.state]} \u00B7 sent ${ago(r.days)}<span class="tk2 ${r.opened_at ? 'seen' : ''}"> \u2713\u2713 ${r.opened_at ? 'opened' : 'not opened'}</span></div>
         ${r.design ? `<div class="s"><a href="#/design/${r.design.id}">${esc(r.design.code)}</a></div>` : ''}</div>
-        ${r.state === 'waiting' && m.can_forward ? `<button class="btn small soft" data-act="mRemind" data-id="${r.id}">Remind</button>` : ''}</div>`).join('')}</div>` : '<div class="mute small">Not sent to any printer yet.</div>'}
+        ${r.state === 'waiting' && (m.can_forward || r.can_takeback) ? `<div class="acts col">${m.can_forward ? `<button class="btn small soft" data-act="mRemind" data-id="${r.id}">Remind</button>` : ''}${r.can_takeback ? `<button class="btn small line" data-act="mTakeAsk" data-id="${r.id}">Take back</button>` : ''}</div>` : ''}</div>`).join('')}</div>` : '<div class="mute small">Not sent to any printer yet.</div>'}
       ${m.can_forward ? '<button class="btn full" style="margin-top:10px" data-act="mForwardSheet">Send to printer</button>' : ''}</div>`;
   }
   if (m.state !== 'new' || m.voice.length) {
@@ -232,11 +234,22 @@ ACT.mRestore = (btn) => busy(btn, async () => { await rpc('market_decide', { p_i
 ACT.mDelete = () => sheet('<h2>Delete this market photo?</h2><p class="mute">The photo, its brief and voice notes are removed for everyone. Samples already made from it stay.</p><button class="btn red full" data-act="mDeleteGo">Delete</button>');
 ACT.mDeleteGo = (btn) => busy(btn, async () => { const r = await rpc('market_delete', { p_id: M.id }); if (r.paths.length) sb.storage.from('media').remove(r.paths).catch(() => { }); closeSheet(); await settle(); toast('Deleted'); history.back(); });
 // give one photo (or the ticked ones) to the employee who handles briefs; the boss is taken from the login
+// taking a request back from a printer, as long as no sample was uploaded against it
+ACT.mTakeAsk = (el) => {
+  const r = M.requests.find((x) => x.id === el.dataset.id); if (!r) return;
+  sheet(`<h2>Take back from ${esc(r.printer)}?</h2><p class="mute">The request disappears from their Requests tab, together with the notes and voice notes of that chat.${M.requests.length === 1 ? ` The photo goes back to ${esc(M.assignee ? firstName(M.assignee) : 'the employee')}, to send to someone else.` : ''}</p>
+    <button class="btn red full" data-act="mTakeGo" data-id="${r.id}">Take back</button><button class="btn line full" style="margin-top:8px" data-act="closeSheet">Leave it with them</button>`);
+};
+ACT.mTakeGo = (btn) => busy(btn, async () => {
+  const r = await rpc('market_takeback', { p_request: btn.dataset.id });
+  if (r.paths && r.paths.length) sb.storage.from('media').remove(r.paths).catch(() => { });
+  closeSheet(); await settle(); toast('Taken back.'); refreshMe(); await reloadM();
+});
 ACT.mGiveSheet = async () => {
-  barReset('sheet'); const to = briefTo(), many = current === 'market' && MK.sel ? MK.sel.size : 0;
+  barReset('sheet'); const to = briefTo(), many = current === 'market' && MK.sel ? MK.sel.size : 0, tryOut = (S.settings || {}).test_employee;
   let staff = []; if (!to) { try { staff = (await rpc('list_logins')).filter((l) => l.active && l.role === 'employee'); } catch (e) { } }
   sheet(`<h2>${many > 1 ? `Give ${many} photos` : 'Give'} to ${esc(to ? firstName(to.name) : 'an employee')}</h2>
-    ${to ? '' : `<label class="f">Who gets the brief<select id="mg_to">${opt('', 'Choose', true)}${staff.map((l) => opt(l.id, l.name)).join('')}</select></label><p class="small mute">Set a usual person under Settings > Market briefs go to.</p>`}
+    ${to ? (tryOut ? `<label class="f">Who gets the brief<select id="mg_to">${opt('', to.name, true)}${opt(tryOut.id, tryOut.name + ' (try-out)')}</select></label>` : '') : `<label class="f">Who gets the brief<select id="mg_to">${opt('', 'Choose', true)}${staff.map((l) => opt(l.id, l.name)).join('')}</select></label><p class="small mute">Set a usual person under Settings > Market briefs go to.</p>`}
     <label class="f">What to make, and what to change<textarea id="mg_brief" placeholder="Write it here, or record a voice note below"></textarea></label>
     ${barHtml('sheet', 'attach')}
     <label class="f" style="margin-top:12px">Include a printer in the voice chat (optional)<select id="mg_printer">${opt('', 'No, only inside the company', true)}${S.printers.filter((p) => p.active).map((p) => opt(p.id, p.name)).join('')}</select></label>
@@ -244,7 +257,7 @@ ACT.mGiveSheet = async () => {
   barSetup('sheet');
 };
 ACT.mGive = (btn) => busy(btn, async () => {
-  const to = briefTo(), who = to ? null : (val('mg_to') || null), clip = barClip('sheet'), ids = current === 'market' && MK.sel ? [...MK.sel] : [M.id];
+  const to = briefTo(), who = val('mg_to') || null, clip = barClip('sheet'), ids = current === 'market' && MK.sel ? [...MK.sel] : [M.id];
   if (!to && !who) throw new Error('Choose who gets the brief.');
   if (R.state !== 'idle') throw new Error('Finish the recording first.');
   const r = await rpc('market_decide', { p_ids: ids, p_action: 'assign', p_brief: val('mg_brief') || null, p_assignee: who, p_printer: val('mg_printer') || null });

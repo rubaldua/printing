@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#1d3557">
+<meta name="robots" content="noindex, nofollow">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Printing">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Printing</title>
+<style>
+html, body { margin: 0; height: 100%; background: #f3f5f8; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.splash { display: grid; place-items: center; height: 100vh; color: #1d3557; font-size: 26px; font-weight: 700; letter-spacing: .5px; }
+#stuck { position: fixed; left: 0; right: 0; bottom: 0; z-index: 99; background: #fff; border-top: 1px solid #d9dee6; padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px)); text-align: center; color: #1b2430; }
+#stuck button { margin: 10px 4px 0; padding: 10px 16px; border-radius: 10px; border: 0; background: #1d3557; color: #fff; font-size: 15px; }
+#stuck button.line { background: #fff; color: #1d3557; border: 1px solid #1d3557; }
+</style>
+</head>
+<body>
+<div id="app"><div class="splash">Printing</div></div>
+<div id="sheet" hidden></div>
+<div id="viewer" hidden></div>
+<div id="toast" hidden></div>
+<script>
+/* Start-up. This small page stays the same from version to version: it finds out which build is current and loads it,
+   so a new build reaches every phone and browser without anything being installed.
+   Two copies of the screens are kept online: Live (this folder) and Beta (the beta/ folder). A phone uses Beta only
+   when someone switched it on for that phone in Settings. */
+(function () {
+  var here = /\/beta\/(index\.html)?$/.test(location.pathname) ? 'beta' : 'live', want = 'live';
+  try { if (localStorage.getItem('printing_channel') === 'beta') want = 'beta'; } catch (e) { }
+  if (/[?&]live=1\b/.test(location.search)) {   // the rescue address: always the Live copy
+    want = 'live'; try { localStorage.removeItem('printing_channel'); history.replaceState(null, '', location.pathname + location.hash); } catch (e) { }
+  }
+  if (want !== here) { location.replace((here === 'live' ? 'beta/' : '../') + location.hash); return; }
+  window.PRINTING_CHANNEL = here;
+  function stuck(msg) {
+    if (document.getElementById('stuck') || window.PRINTING_BOOTED) return;
+    var d = document.createElement('div'); d.id = 'stuck';
+    d.innerHTML = '<div>' + msg + '</div><button id="st_retry">Try again</button>' + (here === 'beta' ? '<button class="line" id="st_live">Go back to Live</button>' : '');
+    document.body.appendChild(d);
+    document.getElementById('st_retry').onclick = function () { location.reload(); };
+    var l = document.getElementById('st_live'); if (l) l.onclick = function () { try { localStorage.removeItem('printing_channel'); } catch (e) { } location.replace('../'); };
+  }
+  function start(build) {
+    window.PRINTING_BUILD = build || '';
+    var q = build ? '?v=' + encodeURIComponent(build) : '';
+    var css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'app.css' + q; document.head.appendChild(css);
+    var files = ['supabase.js', 'config.js', 'app.js', 'design.js', 'market.js', 'admin.js'], i = 0;
+    (function next() {
+      if (i >= files.length) return;
+      var s = document.createElement('script'); s.src = files[i++] + q; s.onload = next;
+      s.onerror = function () { stuck('Printing could not load. Check the internet connection.'); };
+      document.body.appendChild(s);
+    })();
+    setTimeout(function () { stuck(here === 'beta' ? 'The Beta version did not open.' : 'Printing is taking long to open.'); }, 15000);
+  }
+  var saved = ''; try { saved = localStorage.getItem('printing_build_' + here) || ''; } catch (e) { }
+  var done = false, go = function (b) { if (done) return; done = true; if (b) { try { localStorage.setItem('printing_build_' + here, b); } catch (e) { } } start(b || saved); };
+  setTimeout(function () { go(''); }, 6000);   // slow network: carry on with the build used last time
+  try {
+    fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (v) { go(v && v.build ? String(v.build) : ''); }, function () { go(''); });
+  } catch (e) { go(''); }
+})();
+</script>
+</body>
+</html>
