@@ -16,7 +16,7 @@ let NEWSER = null;
 document.addEventListener('focusin', (e) => { const t = e.target; if (t && t.tagName === 'SELECT' && t.value !== '__new') t.dataset.prev = t.value; });
 document.addEventListener('change', (e) => {
   const sel = e.target; if (!sel || sel.tagName !== 'SELECT') return;
-  if (sel.value !== '__new') { sel.dataset.prev = sel.value; return; }
+  if (sel.value !== '__new') { if (sel.value !== '__newp') sel.dataset.prev = sel.value; return; }
   const prev = sel.dataset.prev != null ? sel.dataset.prev : ((sel.querySelector('option[selected]') || {}).value || '');   // what was chosen before
   const fields = `<label class="f">Series name<input class="ns_name" placeholder="for example 300 series" maxlength="40"></label><label class="f">Rate limit per piece <span class="small mute">(optional)</span><input class="ns_rate" inputmode="decimal" placeholder="for example 12"></label>`;
   if (sel.closest('#sheet')) {
@@ -41,6 +41,38 @@ ACT.newSeriesSave = (btn) => busy(btn, async () => {
   NEWSER = null; if (n.box) n.box.remove(); else closeSheet();
   if (document.contains(n.sel)) { n.sel.insertBefore(new Option(seriesLabel(s), s.id, true, true), n.sel.querySelector('option[value="__new"]')); n.sel.value = s.id; n.sel.dataset.prev = s.id; n.sel.dispatchEvent(new Event('change', { bubbles: true })); }
   toast('Series added: ' + s.name);
+});
+// "+ New printing company" at the end of a printer list, the same way: whoever is choosing a printer can add one there.
+const canNewPrinter = () => ['owner', 'boss', 'employee'].includes(role()) && !(S.me && S.me.is_test);
+function printerOptions(blank, sel) { return opt('', blank, !sel) + S.printers.filter((p) => p.active).map((p) => opt(p.id, p.name, p.id === sel)).join('') + (canNewPrinter() ? opt('__newp', '+ New printing company') : ''); }
+async function newPrinter(name) {
+  name = String(name || '').trim(); if (!name) throw new Error('Enter the name of the printing company.');
+  const r = await rpc('save_printer', { p_id: null, p_name: name, p_contact: null, p_phone: null, p_notes: null, p_active: true, p_code: null });
+  S.printers = await rpc('list_printers'); return S.printers.find((x) => x.id === r.id);
+}
+let NEWPR = null;
+document.addEventListener('change', (e) => {
+  const sel = e.target; if (!sel || sel.tagName !== 'SELECT' || sel.value !== '__newp') return;
+  const prev = sel.dataset.prev != null ? sel.dataset.prev : ((sel.querySelector('option[selected]') || {}).value || '');
+  const fields = '<label class="f">Name of the printing company<input class="np_name" placeholder="for example Sharma Printers" maxlength="60"></label>';
+  if (sel.closest('#sheet')) {
+    if (NEWPR) return; const box = document.createElement('div'); box.className = 'newser';
+    box.innerHTML = `${fields}<div class="row"><button type="button" class="btn small grow" data-act="newPrinterSave">Add printing company</button><button type="button" class="btn small line" data-act="newPrinterCancel">Cancel</button></div>`;
+    (sel.closest('label') || sel).insertAdjacentElement('afterend', box); NEWPR = { sel, prev, box };
+  } else {
+    NEWPR = { sel, prev, box: null };
+    const keep = NEWPR; sheet(`<h2>New printing company</h2><div class="newser">${fields}<button class="btn full" data-act="newPrinterSave">Add printing company</button></div><p class="small mute">The short code is made from the name. Contact, phone and login are added later under Printers.</p>`); NEWPR = keep;
+  }
+  const n = $('.newser .np_name'); if (n) n.focus();
+});
+function newPrinterReset() { const n = NEWPR; if (!n) return; NEWPR = null; if (n.box) n.box.remove(); if (n.sel && document.contains(n.sel) && n.sel.value === '__newp') n.sel.value = n.prev; }
+ACT.newPrinterCancel = () => newPrinterReset();
+ACT.newPrinterSave = (btn) => busy(btn, async () => {
+  const n = NEWPR, box = btn.closest('.newser'); if (!n || !box) return;
+  const p = await newPrinter($('.np_name', box).value);
+  NEWPR = null; if (n.box) n.box.remove(); else closeSheet();
+  if (n.sel && document.contains(n.sel)) { n.sel.insertBefore(new Option(p.name, p.id, true, true), n.sel.querySelector('option[value="__newp"]')); n.sel.value = p.id; n.sel.dataset.prev = p.id; n.sel.dispatchEvent(new Event('change', { bubbles: true })); }
+  toast('Printing company added: ' + p.name);
 });
 function overLimit(seriesId, rate) { const s = S.series.find((x) => x.id === seriesId); return s && s.rate_limit != null && +rate > +s.rate_limit ? s : null; }
 function parts(v) {
@@ -646,7 +678,7 @@ PAGES.add = async (view, args, alive) => {
     ${d ? `<div class="banner info">${repl ? '<b>Replacement</b>After approval the new photos take the place of the current ones. The old version stays in History.' : `<b>Corrected upload</b>${esc((d.versions.find((v) => v.status === 'sent_back') || d.versions[0]).review_note || '')}`}</div>` : ''}
     ${photoCard('Pick the photos from WhatsApp or the gallery. Use the crop button to cut out the background.')}
     <div class="card">
-      ${staff && !d ? `<label class="f">Printing company<select id="a_printer">${opt('', 'Choose printing company', true)}${S.printers.filter((p) => p.active).map((p) => opt(p.id, p.name)).join('')}</select></label>
+      ${staff && !d ? `<label class="f">Printing company<select id="a_printer">${printerOptions('Choose printing company')}</select></label>
       <label class="f">Series<select id="a_series">${seriesOptions(preset, 'Decide later (series pending)')}</select></label><div id="a_exc"></div>
       <div class="small mute" style="margin-bottom:6px">Selected by</div>${facePicker('a_boss', 'me', 'No one')}<div style="height:12px"></div>` : ''}
       ${!staff && !d && (S.pseries || []).length ? `<label class="f">Series <span class="small mute">(optional)</span><select id="a_series">${opt('', 'Not sure, Dua Garments will decide', true)}${S.pseries.map((x) => opt(x.id, x.name)).join('')}</select></label>` : ''}

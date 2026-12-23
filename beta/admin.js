@@ -7,7 +7,7 @@ PAGES.printers = async (view, _a, alive) => {
   S.printers = await rpc('list_printers'); if (!alive()) return;
   const canEdit = ['owner', 'boss', 'employee'].includes(role());
   view.innerHTML = (canEdit ? '<button class="btn full" data-act="printerSheet" style="margin-bottom:12px">+ Add printing company</button>' : '') +
-    (S.printers.length ? `<div class="list">${S.printers.map((p) => `<a href="#/printer/${p.id}" class="${p.active ? '' : 'off'}"><div class="grow"><div class="t">${esc(p.name)} <span class="pill">${esc(p.code || '')}</span>${p.test ? ' <span class="pill tryout">Try-out</span>' : ''}</div>
+    (S.printers.length ? `<div class="list">${S.printers.map((p) => `<a href="#/printer/${p.id}" class="${p.active ? '' : 'off'}"><div class="grow"><div class="t">${esc(p.name)} <span class="pill">${esc(p.code || '')}</span>${p.test ? ' <span class="pill tryout">Try-out</span>' : ''}${p.sent_back ? ` <span class="pill hot">${p.sent_back} sent back</span>` : ''}</div>
       <div class="s">${p.approved} approved \u00B7 ${p.total} shown in all${p.active ? '' : ' \u00B7 switched off'}</div></div><span class="go">\u203A</span></a>`).join('')}</div>`
       : '<div class="empty"><b>No printing companies yet</b>Add the companies that print for you. Each design is kept under its printer.</div>');
 };
@@ -80,7 +80,7 @@ PAGES.logins = async (view, _a, alive) => {
   LOGINS = await rpc('list_logins'); if (!alive()) return;
   view.innerHTML = `<button class="btn full" data-act="loginSheet" style="margin-bottom:12px">+ Add login</button><div class="list">${LOGINS.map((l) => `
     <div class="item ${l.active ? '' : 'off'}" data-act="loginSheet" data-id="${l.id}"><div class="grow"><div class="t">${esc(l.name)} <span class="pill">${ROLES[l.role]}</span></div>
-    <div class="s">Username: ${esc(l.username)}${l.printer ? ' \u00B7 ' + esc(l.printer) : ''}${l.role === 'employee' ? (l.can_upload ? ' \u00B7 uploads designs' : ' \u00B7 no design uploads') + (l.can_market ? ' \u00B7 sees market photos' : ' \u00B7 no market photos') : ''}${l.test ? ' \u00B7 try-out login' : ''}${l.active ? '' : ' \u00B7 switched off'}</div></div><span class="go">\u203A</span></div>`).join('')}</div>
+    <div class="s">Username: ${esc(l.username)}${l.printer ? ' \u00B7 ' + esc(l.printer) : ''}${l.role === 'employee' ? (l.can_upload ? ' \u00B7 uploads designs' : ' \u00B7 no design uploads') + (l.can_market ? ' \u00B7 sees market photos' : ' \u00B7 no market photos') + (l.supervisor ? ' \u00B7 supervisor' : '') : ''}${l.test ? ' \u00B7 try-out login' : ''}${l.active ? '' : ' \u00B7 switched off'}</div></div><span class="go">\u203A</span></div>`).join('')}</div>
     <p class="small mute center">Printer logins see only their own company's designs. They cannot see other printers, your series limits or private voice notes.</p>`;
 };
 ACT.loginSheet = (el) => {
@@ -96,16 +96,19 @@ ACT.loginSheet = (el) => {
     <label class="check" id="lg_rwrap"><input type="checkbox" id="lg_req" ${l && l.can_request ? 'checked' : ''}> Can ask printers for changes and send voice notes</label>
     <label class="check" id="lg_uwrap"><input type="checkbox" id="lg_up" ${l && l.can_upload ? 'checked' : ''}> <span>Can upload designs for printers<small>New designs, corrected versions and colour matchings. Market photos are open to every employee.</small></span></label>
     <label class="check" id="lg_mwrap"><input type="checkbox" id="lg_mk" ${l && l.can_market ? 'checked' : ''} ${role() === 'owner' ? '' : 'disabled'}> <span>Can see market photos<small>${role() === 'owner' ? 'The full Market photos tab and the Gallery. Without it, only the photos this login added itself that are still undecided.' : 'Only the owner can change this.'}</small></span></label>
+    ${SRV() >= 18 && !(l && l.test) ? `<label class="check" id="lg_swrap"><input type="checkbox" id="lg_sup" ${l && l.supervisor ? 'checked' : ''} ${role() === 'owner' ? '' : 'disabled'}> <span>Supervisor<small>${role() === 'owner' ? 'Can be included on a market photo when it is given. That photo then shows on this login\'s To-Do, without the rest of Market photos.' : 'Only the owner can change this.'}</small></span></label>` : ''}
     ${l && l.test ? '<p class="small mute">This is a try-out login. It is opened from Settings, never with a password.</p>' : ''}
     <button class="btn full" data-act="loginSave" data-id="${l ? l.id : ''}">Save</button>
     ${l && !me && !l.test ? `<button class="btn line full" style="margin-top:8px" data-act="passSheet" data-id="${l.id}">Set a new password</button>` : ''}`);
   if (l && l.test) { $('#lg_role').disabled = true; const a = $('#lg_active'); if (a) a.closest('label').hidden = true; }
-  const sync = () => { $('#lg_pwrap').hidden = $('#lg_role').value !== 'printer'; $('#lg_rwrap').hidden = $('#lg_uwrap').hidden = $('#lg_mwrap').hidden = $('#lg_role').value !== 'employee'; }; $('#lg_role').onchange = sync; sync();
+  const sync = () => { $('#lg_pwrap').hidden = $('#lg_role').value !== 'printer'; $('#lg_rwrap').hidden = $('#lg_uwrap').hidden = $('#lg_mwrap').hidden = $('#lg_role').value !== 'employee'; if ($('#lg_swrap')) $('#lg_swrap').hidden = $('#lg_role').value !== 'employee'; }; $('#lg_role').onchange = sync; sync();
 };
 ACT.loginSave = (btn) => busy(btn, async () => {
   const id = btn.dataset.id, r = val('lg_role'), pr = r === 'printer' ? (val('lg_printer') || null) : null, req = r === 'employee' && $('#lg_req').checked, up = r === 'employee' && $('#lg_up').checked, mk = role() === 'owner' ? (r === 'employee' && $('#lg_mk').checked) : null;   // only the owner decides who sees market photos
+  const was = (LOGINS.find((x) => x.id === id) || {}).supervisor || false, sup = $('#lg_sup') && role() === 'owner' ? (r === 'employee' && $('#lg_sup').checked) : null; let made = id;
   if (id) { const act = $('#lg_active'); await rpc('update_login', { p_id: id, p_name: val('lg_name'), p_role: r, p_printer: pr, p_active: act ? act.checked : true, p_can_request: req, p_can_upload: up, p_can_market: mk }); }
-  else await rpc('create_login', { p_username: val('lg_user').toLowerCase(), p_name: val('lg_name'), p_role: r, p_printer: pr, p_password: $('#lg_pass').value, p_can_request: req, p_can_upload: up, p_can_market: mk });
+  else made = (await rpc('create_login', { p_username: val('lg_user').toLowerCase(), p_name: val('lg_name'), p_role: r, p_printer: pr, p_password: $('#lg_pass').value, p_can_request: req, p_can_upload: up, p_can_market: mk })).id;
+  if (sup !== null && sup !== was && (r === 'employee' || was)) await rpc('set_supervisor', { p_id: made, p_on: sup });   // only the owner decides who is a supervisor
   closeSheet(); toast(id ? 'Saved' : 'Login added. Share the username and password with them.'); route();
 });
 ACT.passSheet = (el) => { const l = LOGINS.find((x) => x.id === el.dataset.id); sheet(`<h2>New password for ${esc(l.name)}</h2><label class="f">New password (at least 6 characters)<input id="np_pass" type="text" autocomplete="off" autocapitalize="none"></label><button class="btn full" data-act="passSave" data-id="${l.id}">Set password</button>`); };

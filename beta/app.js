@@ -45,6 +45,7 @@ const ICON = {
   stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
   menu: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
   market: '<svg viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6L5 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>',
+  dispatch: '<svg viewBox="0 0 24 24"><path d="M2.5 6h11v10h-11zM13.5 10h4l3.5 3.5V16h-7.5"/><circle cx="7" cy="18" r="1.9"/><circle cx="17" cy="18" r="1.9"/></svg>',
   todo: '<svg viewBox="0 0 24 24"><path d="M10 6h10M10 12h10M10 18h10M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>',
   noseries: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
   requests: '<svg viewBox="0 0 24 24"><path d="M4 13l2-8h12l2 8v6H4v-6z"/><path d="M4 13h5a3 3 0 0 0 6 0h5"/></svg>'
@@ -84,6 +85,7 @@ function sheet(html) {
 function closeSheet(fromPop) {
   const s = $('#sheet'); if (s.hidden) return; s.hidden = true; s.innerHTML = '';
   if (typeof newSeriesReset === 'function') newSeriesReset();
+  if (typeof newPrinterReset === 'function') newPrinterReset();
   if (window.onSheetClose) window.onSheetClose();
   if (!fromPop && history.state && history.state.sheet) history.back();
 }
@@ -143,7 +145,7 @@ function upLanded() {
   const y = window.scrollY; route().then(() => window.scrollTo(0, y));
 }
 
-const val = (id) => { const el = document.getElementById(id); const v = el ? el.value.trim() : ''; return v === '__new' ? '' : v; };   // '__new' is the "+ New series" line of a series list, never a value
+const val = (id) => { const el = document.getElementById(id); const v = el ? el.value.trim() : ''; return v === '__new' || v === '__newp' ? '' : v; };   // '__new' is the "+ New series" line of a series list, never a value
 const opt = (v, label, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(label)}</option>`;
 
 // ------------------------------------------------------------------ photos: private files opened through short-lived links
@@ -315,9 +317,11 @@ ACT.logout = () => logout();
 
 // ------------------------------------------------------------------ navigation
 const home = () => (isPrinter() ? '#/mine' : '#/library');
+// which build the server is on: screens that need a newer server stay out of the way until it is there
+const SRV = () => (S.me && S.me.server) || 0;
 function tabsFor() {
   const r = role();
-  if (r === 'printer') return [['mine', 'My designs', 'library'], ['requests', 'Requests', 'requests'], ['pseries', 'Series', 'series']];
+  if (r === 'printer') return [['mine', 'My designs', 'library'], ['requests', 'Requests', 'requests'], ['pseries', 'Series', 'series']].concat(SRV() >= 18 ? [['dispatch', 'Dispatch', 'dispatch']] : []);
   const t = [['library', 'Library', 'library']];
   if (isMgr()) t.push(['approvals', 'Approvals', 'approvals'], ['market', 'Market photos', 'market']);
   if (r === 'employee') t.push(['todo', 'To-Do', 'todo'], ['market', 'Market photos', 'market'], ['printers', 'Printers', 'printers']);
@@ -343,7 +347,7 @@ function setTop(title, back) {
 }
 ACT.back = () => { if (history.length > 1) history.back(); else location.hash = home(); };
 ACT.alerts = () => { location.hash = '#/alerts'; };
-ACT.add = () => { if (current === 'market') return pickPhotos(marketSheet); S.addRequest = null; S.addSeries = current === 'library' && PAGES.library.st ? PAGES.library.st.series : null; location.hash = '#/add'; };
+ACT.add = () => { if (current === 'market') return pickPhotos(marketSheet); if (current === 'dispatch') return ACT.dispSheet(); S.addRequest = null; S.addSeries = current === 'library' && PAGES.library.st ? PAGES.library.st.series : null; location.hash = '#/add'; };
 let routeNo = 0;
 async function route() {
   if (!S.me || !$('#view')) return;
@@ -356,7 +360,7 @@ async function route() {
   if (typeof MQ !== 'undefined' && !['mphoto', 'market', 'gallery', 'trips'].includes(name)) MQ = null;
   current = name; const no = ++routeNo; const view = $('#view');
   const isTab = tabsFor().some((t) => t[0] === name) || menuItems().some((t) => t[0] === name);   // every page of the bottom bar and the side menu
-  $('#tabs').hidden = !isTab; $('#fab').hidden = !((canAdd() && ['library', 'mine'].includes(name)) || (name === 'market' && canMarket()));
+  $('#tabs').hidden = !isTab; $('#fab').hidden = !((canAdd() && ['library', 'mine'].includes(name)) || (name === 'market' && canMarket()) || (name === 'dispatch' && isPrinter() && SRV() >= 18));
   if (NEWBUILD && isTab) { applyBuild(); }
   drawTabs(); view.innerHTML = '<div class="spin"></div>'; window.scrollTo(0, 0);
   try { await page(view, parts.slice(1), () => no === routeNo); } catch (e) { if (no === routeNo) view.innerHTML = `<div class="empty"><b>Could not load</b>${esc(friendly(e))}<br><br><button class="btn" data-act="reload">Try again</button></div>`; }

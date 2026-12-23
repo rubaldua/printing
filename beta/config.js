@@ -2,5 +2,5 @@
 window.PRINTING = {
   url: 'https://ubypzmyhywpxhrvzqljp.supabase.co',
   key: 'sb_publishable_rWlBCWmJAzhk6M15vO-4AA_uiExGmT1',
-  version: '1.7'
+  version: '1.8'
 };
