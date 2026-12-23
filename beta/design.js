@@ -8,8 +8,40 @@ function suggestSeries(rate) {
   return (a.find((s) => +rate <= +s.rate_limit) || a[a.length - 1]).id;
 }
 function seriesOptions(sel, blank) {
-  return (blank ? opt('', blank, !sel) : '') + S.series.filter((s) => s.active || s.id === sel).map((s) => opt(s.id, seriesLabel(s), s.id === sel)).join('');
+  return (blank ? opt('', blank, !sel) : '') + S.series.filter((s) => s.active || s.id === sel).map((s) => opt(s.id, seriesLabel(s), s.id === sel)).join('') + (isMgr() ? opt('__new', '+ New series') : '');
 }
+// "+ New series" at the end of every series list: an owner or boss adds a series right where one is being chosen.
+// Inside a sheet the few fields open under the list; on a page they open as a sheet.
+let NEWSER = null;
+document.addEventListener('focusin', (e) => { const t = e.target; if (t && t.tagName === 'SELECT' && t.value !== '__new') t.dataset.prev = t.value; });
+document.addEventListener('change', (e) => {
+  const sel = e.target; if (!sel || sel.tagName !== 'SELECT') return;
+  if (sel.value !== '__new') { sel.dataset.prev = sel.value; return; }
+  const prev = sel.dataset.prev != null ? sel.dataset.prev : ((sel.querySelector('option[selected]') || {}).value || '');   // what was chosen before
+  const fields = `<label class="f">Series name<input class="ns_name" placeholder="for example 300 series" maxlength="40"></label><label class="f">Rate limit per piece <span class="small mute">(optional)</span><input class="ns_rate" inputmode="decimal" placeholder="for example 12"></label>`;
+  if (sel.closest('#sheet')) {
+    if (NEWSER) return; const box = document.createElement('div'); box.className = 'newser';
+    box.innerHTML = `${fields}<div class="row"><button type="button" class="btn small grow" data-act="newSeriesSave">Add series</button><button type="button" class="btn small line" data-act="newSeriesCancel">Cancel</button></div>`;
+    (sel.closest('label') || sel).insertAdjacentElement('afterend', box); NEWSER = { sel, prev, box };
+  } else {
+    NEWSER = { sel, prev, box: null };
+    const keep = NEWSER; sheet(`<h2>New series</h2><div class="newser">${fields}<button class="btn full" data-act="newSeriesSave">Add series</button></div><p class="small mute">The short code is made from the name. Change it later under Settings, Series.</p>`); NEWSER = keep;
+  }
+  const n = $('.newser .ns_name'); if (n) n.focus();
+});
+function newSeriesReset() { const n = NEWSER; if (!n) return; NEWSER = null; if (n.box) n.box.remove(); if (document.contains(n.sel) && n.sel.value === '__new') n.sel.value = n.prev; }
+ACT.newSeriesCancel = () => newSeriesReset();
+ACT.newSeriesSave = (btn) => busy(btn, async () => {
+  const n = NEWSER, box = btn.closest('.newser'); if (!n || !box) return;
+  const name = $('.ns_name', box).value.trim(), rate = $('.ns_rate', box).value.trim();
+  if (!name) throw new Error('Enter the series name.');
+  if (rate !== '' && !(+rate > 0)) throw new Error('The rate limit must be a number above 0, or left empty.');
+  const r = await rpc('save_series', { p_id: null, p_name: name, p_rate_limit: rate === '' ? null : +rate, p_active: true, p_code: null });
+  S.series = await rpc('list_series'); const s = S.series.find((x) => x.id === r.id);
+  NEWSER = null; if (n.box) n.box.remove(); else closeSheet();
+  if (document.contains(n.sel)) { n.sel.insertBefore(new Option(seriesLabel(s), s.id, true, true), n.sel.querySelector('option[value="__new"]')); n.sel.value = s.id; n.sel.dataset.prev = s.id; n.sel.dispatchEvent(new Event('change', { bubbles: true })); }
+  toast('Series added: ' + s.name);
+});
 function overLimit(seriesId, rate) { const s = S.series.find((x) => x.id === seriesId); return s && s.rate_limit != null && +rate > +s.rate_limit ? s : null; }
 function parts(v) {
   const p = [['front', 'Front'], ['back', 'Back'], ['arms', 'Arms'], ['lower', 'Lower']].filter(([k]) => v[k] != null).map(([k, l]) => `<span>${l} ${money(v[k])}</span>`);
@@ -109,7 +141,7 @@ function drawDesign(view) {
       ${staff && d.approved_by ? `<dt>Approved by</dt><dd>${esc(d.approved_by)}<span class="small mute"> \u00B7 ${ftime(d.approved_at)}</span></dd>` : ''}
       ${d.tags.length ? `<dt>Tags</dt><dd>${d.tags.map((t) => `<span class="pill">${esc(t)}</span>`).join(' ')}</dd>` : ''}
       ${shown.note ? `<dt>Note</dt><dd>${esc(shown.note)}</dd>` : ''}
-      ${d.ref ? `<dt>Reference</dt><dd>${staff ? `<a href="#/mphoto/${d.ref.photo_id}">Market photo \u00B7 ${esc(d.ref.trip || '')}</a>` : 'Made from a request'}</dd>` : ''}
+      ${d.ref ? `<dt>Reference</dt><dd>${staff ? `<a href="#/mphoto/${d.ref.photo_id}">Market photo \u00B7 ${esc(d.ref.trip || '')}</a>` : `<span class="refrow"><button type="button" class="mini" data-act="viewRef">${img(d.ref.thumb)}</button><span>Made from a request<br><span class="mute">Tap the photo to see it</span></span></span>`}</dd>` : ''}
       ${d.parent ? `<dt>Copy of</dt><dd><a href="#/design/${d.parent.id}">${esc(d.parent.code)}</a> \u00B7 ${d.copy_mode === 'as_is' ? 'as it is' : 'with changes'}</dd>` : ''}
     </dl></div>`;
 
@@ -286,7 +318,7 @@ ACT.editGo = (btn) => busy(btn, async () => {
   await rpc('update_design', { p_id: D.id, p_series: val('e_series') || null, p_printer: val('e_printer') || null, p_selected_boss: faceVal('e_boss'), p_received_on: val('e_date') || null, p_tags: val('e_tags').split(',').map((t) => t.trim()).filter(Boolean) });
   closeSheet(); toast('Saved'); await loadLookups(); await reloadDesign();
 });
-ACT.deleteSheet = () => sheet(`<h2>Delete ${esc(D.code)}?</h2><p class="mute">The design, its photos, colours, history and voice notes are removed for everyone. This cannot be undone.${D.copies.length ? ' Its copies in other series stay.' : ''}</p><button class="btn red full" data-act="deleteGo">Delete</button><button class="btn line full" style="margin-top:8px" data-act="closeSheet">Keep it</button>`);
+ACT.deleteSheet = () => sheet(`<h2>Delete ${esc(D.code)}?</h2><p class="mute">The design, its photos, colours, history and voice notes are removed for everyone. This cannot be undone.${(D.family || []).length ? ' Its copies in other series stay.' : ''}</p><button class="btn red full" data-act="deleteGo">Delete</button><button class="btn line full" style="margin-top:8px" data-act="closeSheet">Keep it</button>`);
 ACT.closeSheet = () => closeSheet();
 ACT.deleteGo = (btn) => busy(btn, async () => {
   const r = await rpc('delete_design', { p_id: D.id });
@@ -616,6 +648,7 @@ PAGES.add = async (view, args, alive) => {
       ${staff && !d ? `<label class="f">Printing company<select id="a_printer">${opt('', 'Choose printing company', true)}${S.printers.filter((p) => p.active).map((p) => opt(p.id, p.name)).join('')}</select></label>
       <label class="f">Series<select id="a_series">${seriesOptions(preset, 'Decide later (series pending)')}</select></label><div id="a_exc"></div>
       <div class="small mute" style="margin-bottom:6px">Selected by</div>${facePicker('a_boss', 'me', 'No one')}<div style="height:12px"></div>` : ''}
+      ${!staff && !d && (S.pseries || []).length ? `<label class="f">Series <span class="small mute">(optional)</span><select id="a_series">${opt('', 'Not sure, Dua Garments will decide', true)}${S.pseries.map((x) => opt(x.id, x.name)).join('')}</select></label>` : ''}
       ${!staff && !d ? `<div class="small mute" style="margin-bottom:6px">Selected by</div>${facePicker('a_boss', null, 'No one')}<div style="height:12px"></div>` : ''}
       ${staff && repl ? `<div class="small mute" style="margin-bottom:6px">Who asked for the changes?</div>${facePicker('a_cboss', 'me')}<div style="height:12px"></div>` : ''}
       <h3>Rate per piece <span class="small mute" style="font-weight:400">(optional)</span></h3>
@@ -632,7 +665,8 @@ PAGES.add = async (view, args, alive) => {
   const recalc = () => {
     const vals = ['front', 'back', 'arms', 'lower'].map((k) => val('a_' + k)), any = vals.some((v) => v !== ''), tot = $('#a_total');
     if (any) { tot.readOnly = true; const sum = vals.reduce((s, v) => s + (parseFloat(v) || 0), 0); tot.value = sum ? String(Math.round(sum * 100) / 100) : ''; } else tot.readOnly = false;
-    const sel = $('#a_series'); if (sel) { if (!seriesTouched && tot.value) sel.value = suggestSeries(tot.value); const o = tot.value && overLimit(sel.value, tot.value); $('#a_exc').innerHTML = o ? `<div class="banner bad small">Rate ${money(tot.value)} is above the ${esc(o.name)} limit of ${money(o.rate_limit)}. It will be marked as an exception.</div>` : ''; }
+    const sel = isPrinter() ? null : $('#a_series');   // a printer's own series box is neither filled in from the rate nor checked against a limit
+    if (sel) { if (!seriesTouched && tot.value) sel.value = suggestSeries(tot.value); const o = tot.value && overLimit(sel.value, tot.value); $('#a_exc').innerHTML = o ? `<div class="banner bad small">Rate ${money(tot.value)} is above the ${esc(o.name)} limit of ${money(o.rate_limit)}. It will be marked as an exception.</div>` : ''; }
   };
   $$('.rates input, #a_total', view).forEach((i) => { i.oninput = recalc; });
   const ss = $('#a_series'); if (ss) ss.onchange = () => { seriesTouched = true; recalc(); };

@@ -7,7 +7,7 @@ PAGES.printers = async (view, _a, alive) => {
   S.printers = await rpc('list_printers'); if (!alive()) return;
   const canEdit = ['owner', 'boss', 'employee'].includes(role());
   view.innerHTML = (canEdit ? '<button class="btn full" data-act="printerSheet" style="margin-bottom:12px">+ Add printing company</button>' : '') +
-    (S.printers.length ? `<div class="list">${S.printers.map((p) => `<a href="#/printer/${p.id}" class="${p.active ? '' : 'off'}"><div class="grow"><div class="t">${esc(p.name)} <span class="pill">${esc(p.code || '')}</span></div>
+    (S.printers.length ? `<div class="list">${S.printers.map((p) => `<a href="#/printer/${p.id}" class="${p.active ? '' : 'off'}"><div class="grow"><div class="t">${esc(p.name)} <span class="pill">${esc(p.code || '')}</span>${p.test ? ' <span class="pill tryout">Try-out</span>' : ''}</div>
       <div class="s">${p.approved} approved \u00B7 ${p.total} shown in all${p.active ? '' : ' \u00B7 switched off'}</div></div><span class="go">\u203A</span></a>`).join('')}</div>`
       : '<div class="empty"><b>No printing companies yet</b>Add the companies that print for you. Each design is kept under its printer.</div>');
 };
@@ -20,12 +20,13 @@ function printerForm(p) {
     <label class="f">Phone<input id="p_phone" inputmode="tel" value="${esc(p.phone || '')}"></label>
     <label class="f">Notes<textarea id="p_notes">${esc(p.notes || '')}</textarea></label>
     ${p.id ? `<label class="check"><input type="checkbox" id="p_active" ${p.active ? 'checked' : ''}> In use (untick to hide from new uploads)</label>` : ''}
+    <label class="check"><input type="checkbox" id="p_series" ${p.can_series ? 'checked' : ''} ${role() === 'owner' ? '' : 'disabled'}> <span>Can choose the series when sending for approval<small>${role() === 'owner' ? 'The printer sees the series names, not the rate limits. It is a suggestion: whoever approves can change it.' : 'Only the owner can change this.'}</small></span></label>
     <button class="btn full" data-act="printerSave" data-id="${p.id || ''}">Save</button>`;
 }
 ACT.printerSheet = (el) => sheet(printerForm(S.printers.find((p) => p.id === el.dataset.id)));
 ACT.printerSave = (btn) => busy(btn, async () => {
   const act = $('#p_active');
-  await rpc('save_printer', { p_id: btn.dataset.id || null, p_name: val('p_name'), p_contact: val('p_contact'), p_phone: val('p_phone'), p_notes: val('p_notes'), p_active: act ? act.checked : true, p_code: val('p_code') || null });
+  await rpc('save_printer', { p_id: btn.dataset.id || null, p_name: val('p_name'), p_contact: val('p_contact'), p_phone: val('p_phone'), p_notes: val('p_notes'), p_active: act ? act.checked : true, p_code: val('p_code') || null, p_can_series: role() === 'owner' ? $('#p_series').checked : null });
   closeSheet(); toast('Saved'); S.printers = await rpc('list_printers'); route();
 });
 PAGES.printer = async (view, args, alive) => {
@@ -40,8 +41,8 @@ PAGES.printer = async (view, args, alive) => {
     <div class="small mute">${[p.contact, p.phone].filter(Boolean).map(esc).join(' \u00B7 ') || 'No contact details'}</div>${p.notes ? `<div class="small" style="margin-top:6px">${esc(p.notes)}</div>` : ''}</div>
     ${canEdit ? `<button class="btn small soft" data-act="printerSheet" data-id="${p.id}">Edit</button>` : ''}</div>
     <div class="small mute" style="margin-top:8px">${c.approved} approved \u00B7 ${c.total} shown in all</div></div>
-    <div class="chips"><button class="chip" data-s="a">Approved (${c.approved})</button>${c.series.sort(byName).map((x) => `<button class="chip" data-s="s:${x.id}">${esc(x.name)} (${x.n})</button>`).join('')}<button class="chip" data-s="w">Waiting (${c.pending + c.sent_back})</button><button class="chip" data-s="n">Not selected (${c.archived})</button></div><div id="g"></div>`;
-  const draw = () => grid($('#g'), () => ({ p_view: st.k === 'w' ? 'waiting' : st.k === 'n' ? 'archive' : 'library', p_series: st.k.startsWith('s:') ? st.k.slice(2) : null, p_printer: p.id }), '<div class="empty"><b>No designs in this list</b></div>', alive);
+    <div class="chips"><button class="chip" data-s="a">Approved (${c.approved})</button>${c.series.sort(byName).map((x) => `<button class="chip" data-s="s:${x.id}">${esc(x.name)} (${x.n})</button>`).join('')}<button class="chip" data-s="w">Waiting (${c.pending})</button><button class="chip ${c.sent_back ? 'hot' : ''}" data-s="b">Sent back (${c.sent_back})</button><button class="chip" data-s="n">Not selected (${c.archived})</button></div><div id="g"></div>`;
+  const draw = () => grid($('#g'), () => ({ p_view: st.k === 'w' ? 'pending' : st.k === 'b' ? 'sent_back' : st.k === 'n' ? 'archive' : 'library', p_series: st.k.startsWith('s:') ? st.k.slice(2) : null, p_printer: p.id }), '<div class="empty"><b>No designs in this list</b></div>', alive);
   chipRow(view, () => st.k, (v) => { st.k = v; draw(); });
   await draw();
 };
@@ -79,7 +80,7 @@ PAGES.logins = async (view, _a, alive) => {
   LOGINS = await rpc('list_logins'); if (!alive()) return;
   view.innerHTML = `<button class="btn full" data-act="loginSheet" style="margin-bottom:12px">+ Add login</button><div class="list">${LOGINS.map((l) => `
     <div class="item ${l.active ? '' : 'off'}" data-act="loginSheet" data-id="${l.id}"><div class="grow"><div class="t">${esc(l.name)} <span class="pill">${ROLES[l.role]}</span></div>
-    <div class="s">Username: ${esc(l.username)}${l.printer ? ' \u00B7 ' + esc(l.printer) : ''}${l.role === 'employee' ? (l.can_upload ? ' \u00B7 uploads designs' : ' \u00B7 no design uploads') : ''}${l.active ? '' : ' \u00B7 switched off'}</div></div><span class="go">\u203A</span></div>`).join('')}</div>
+    <div class="s">Username: ${esc(l.username)}${l.printer ? ' \u00B7 ' + esc(l.printer) : ''}${l.role === 'employee' ? (l.can_upload ? ' \u00B7 uploads designs' : ' \u00B7 no design uploads') + (l.can_market ? ' \u00B7 sees market photos' : ' \u00B7 no market photos') : ''}${l.test ? ' \u00B7 try-out login' : ''}${l.active ? '' : ' \u00B7 switched off'}</div></div><span class="go">\u203A</span></div>`).join('')}</div>
     <p class="small mute center">Printer logins see only their own company's designs. They cannot see other printers, your series limits or private voice notes.</p>`;
 };
 ACT.loginSheet = (el) => {
@@ -94,14 +95,17 @@ ACT.loginSheet = (el) => {
     ${l ? (me ? '' : `<label class="check"><input type="checkbox" id="lg_active" ${l.active ? 'checked' : ''}> Login is on</label>`) : `<label class="f">Password (at least 6 characters)<input id="lg_pass" type="text" autocomplete="off" autocapitalize="none"></label>`}
     <label class="check" id="lg_rwrap"><input type="checkbox" id="lg_req" ${l && l.can_request ? 'checked' : ''}> Can ask printers for changes and send voice notes</label>
     <label class="check" id="lg_uwrap"><input type="checkbox" id="lg_up" ${l && l.can_upload ? 'checked' : ''}> <span>Can upload designs for printers<small>New designs, corrected versions and colour matchings. Market photos are open to every employee.</small></span></label>
+    <label class="check" id="lg_mwrap"><input type="checkbox" id="lg_mk" ${l && l.can_market ? 'checked' : ''} ${role() === 'owner' ? '' : 'disabled'}> <span>Can see market photos<small>${role() === 'owner' ? 'The full Market photos tab and the Gallery. Without it, only the photos this login added itself that are still undecided.' : 'Only the owner can change this.'}</small></span></label>
+    ${l && l.test ? '<p class="small mute">This is a try-out login. It is opened from Settings, never with a password.</p>' : ''}
     <button class="btn full" data-act="loginSave" data-id="${l ? l.id : ''}">Save</button>
-    ${l && !me ? `<button class="btn line full" style="margin-top:8px" data-act="passSheet" data-id="${l.id}">Set a new password</button>` : ''}`);
-  const sync = () => { $('#lg_pwrap').hidden = $('#lg_role').value !== 'printer'; $('#lg_rwrap').hidden = $('#lg_uwrap').hidden = $('#lg_role').value !== 'employee'; }; $('#lg_role').onchange = sync; sync();
+    ${l && !me && !l.test ? `<button class="btn line full" style="margin-top:8px" data-act="passSheet" data-id="${l.id}">Set a new password</button>` : ''}`);
+  if (l && l.test) { $('#lg_role').disabled = true; const a = $('#lg_active'); if (a) a.closest('label').hidden = true; }
+  const sync = () => { $('#lg_pwrap').hidden = $('#lg_role').value !== 'printer'; $('#lg_rwrap').hidden = $('#lg_uwrap').hidden = $('#lg_mwrap').hidden = $('#lg_role').value !== 'employee'; }; $('#lg_role').onchange = sync; sync();
 };
 ACT.loginSave = (btn) => busy(btn, async () => {
-  const id = btn.dataset.id, r = val('lg_role'), pr = r === 'printer' ? (val('lg_printer') || null) : null, req = r === 'employee' && $('#lg_req').checked, up = r === 'employee' && $('#lg_up').checked;
-  if (id) { const act = $('#lg_active'); await rpc('update_login', { p_id: id, p_name: val('lg_name'), p_role: r, p_printer: pr, p_active: act ? act.checked : true, p_can_request: req, p_can_upload: up }); }
-  else await rpc('create_login', { p_username: val('lg_user').toLowerCase(), p_name: val('lg_name'), p_role: r, p_printer: pr, p_password: $('#lg_pass').value, p_can_request: req, p_can_upload: up });
+  const id = btn.dataset.id, r = val('lg_role'), pr = r === 'printer' ? (val('lg_printer') || null) : null, req = r === 'employee' && $('#lg_req').checked, up = r === 'employee' && $('#lg_up').checked, mk = role() === 'owner' ? (r === 'employee' && $('#lg_mk').checked) : null;   // only the owner decides who sees market photos
+  if (id) { const act = $('#lg_active'); await rpc('update_login', { p_id: id, p_name: val('lg_name'), p_role: r, p_printer: pr, p_active: act ? act.checked : true, p_can_request: req, p_can_upload: up, p_can_market: mk }); }
+  else await rpc('create_login', { p_username: val('lg_user').toLowerCase(), p_name: val('lg_name'), p_role: r, p_printer: pr, p_password: $('#lg_pass').value, p_can_request: req, p_can_upload: up, p_can_market: mk });
   closeSheet(); toast(id ? 'Saved' : 'Login added. Share the username and password with them.'); route();
 });
 ACT.passSheet = (el) => { const l = LOGINS.find((x) => x.id === el.dataset.id); sheet(`<h2>New password for ${esc(l.name)}</h2><label class="f">New password (at least 6 characters)<input id="np_pass" type="text" autocomplete="off" autocapitalize="none"></label><button class="btn full" data-act="passSave" data-id="${l.id}">Set password</button>`); };
@@ -173,6 +177,7 @@ PAGES.alerts = async (view, _a, alive) => {
 // ------------------------------------------------------------------ more
 PAGES.more = async (view) => {
   setTop('Settings');
+  const owner = role() === 'owner' && !S.me.is_test; if (owner) { try { S.settings = await rpc('get_settings') || {}; } catch (e) { } }
   const rows = [];
   if (!isPrinter()) rows.push(['#/series', 'Series', isMgr() ? 'Names and print rate limits' : 'See the series and their limits']);
   if (!isPrinter()) rows.push(['#/bosses', 'People', 'Names and face photos, and the login each one uses']);
@@ -181,11 +186,22 @@ PAGES.more = async (view) => {
     <div class="list">${rows.map(([h, t, s]) => `<a href="${h}"><div class="grow"><div class="t">${t}</div><div class="s">${s}</div></div><span class="go">\u203A</span></a>`).join('')}
     ${isMgr() ? `<div class="item" data-act="briefToSheet"><div class="grow"><div class="t">Market briefs go to</div><div class="s">${esc((S.settings.market_assignee || {}).name || 'Nobody chosen yet')}</div></div><span class="go">\u203A</span></div>` : ''}
     ${isMgr() || CHANNEL === 'beta' ? `<div class="item" data-act="${CHANNEL === 'beta' ? 'betaSheet' : 'betaAsk'}"><div class="grow"><div class="t">Beta version</div><div class="s">${CHANNEL === 'beta' ? `On for this ${DEVICE}. New builds come here first.` : `Off. This ${DEVICE} uses the Live version.`}</div></div><span class="go">\u203A</span></div>` : ''}
-    <div class="item" data-act="myPassSheet"><div class="grow"><div class="t">Change my password</div></div><span class="go">\u203A</span></div>
-    <div class="item" data-act="logout"><div class="grow"><div class="t" style="color:var(--red)">Log out</div></div></div></div>
+    ${owner ? `<div class="item" data-act="testEnter" data-id="printer"><div class="grow"><div class="t">Try the printer's view</div><div class="s">See the app as a printing company does, on a dummy company called Test Printer</div></div><span class="go">\u203A</span></div>
+    <div class="item" data-act="testEnter" data-id="employee"><div class="grow"><div class="t">Try the employee's view</div><div class="s">See the app as an employee does, on a dummy login</div></div><span class="go">\u203A</span></div>
+    ${S.settings.test_data ? `<div class="item" data-act="testClearAsk"><div class="grow"><div class="t">Remove test data</div><div class="s">${S.settings.test_data} ${S.settings.test_data === 1 ? 'thing' : 'things'} left from trying out</div></div><span class="go">\u203A</span></div>` : ''}` : ''}
+    ${S.me.is_test ? `<div class="item" data-act="testBack"><div class="grow"><div class="t">Back to my login</div><div class="s">Leave the try-out view</div></div><span class="go">\u203A</span></div></div>`
+      : `<div class="item" data-act="myPassSheet"><div class="grow"><div class="t">Change my password</div></div><span class="go">\u203A</span></div>
+    <div class="item" data-act="logout"><div class="grow"><div class="t" style="color:var(--red)">Log out</div></div></div></div>`}
     <p class="small mute center">Printing ${esc(appVersion())} \u00B7 Dua Garments</p>`;
   checkBuild();
 };
+ACT.testClearAsk = () => sheet(`<h2>Remove test data?</h2><p class="mute">Everything under Test Printer and everything the two try-out logins made is deleted: designs, requests, market photos and voice notes. Real designs and photos are not touched. This cannot be undone.</p>
+  <button class="btn red full" data-act="testClear">Remove test data</button><button class="btn line full" style="margin-top:8px" data-act="closeSheet">Keep it</button>`);
+ACT.testClear = (btn) => busy(btn, async () => {
+  const r = await rpc('test_clear');
+  if (r.paths && r.paths.length) { for (let i = 0; i < r.paths.length; i += 100) await sb.storage.from('media').remove(r.paths.slice(i, i + 100)).catch(() => { }); }
+  closeSheet(); toast('Test data removed.'); await loadLookups(); refreshMe(); route();
+});
 ACT.briefToSheet = async () => {
   const logins = (await rpc('list_logins')).filter((l) => l.active && ['employee', 'boss', 'owner'].includes(l.role)), cur = (S.settings.market_assignee || {}).id;
   sheet(`<h2>Market briefs go to</h2><p class="small mute">When a boss gives a market photo to someone, it goes to this login unless another is chosen.</p>
