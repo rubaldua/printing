@@ -83,6 +83,7 @@ function sheet(html) {
 }
 function closeSheet(fromPop) {
   const s = $('#sheet'); if (s.hidden) return; s.hidden = true; s.innerHTML = '';
+  if (typeof newSeriesReset === 'function') newSeriesReset();
   if (window.onSheetClose) window.onSheetClose();
   if (!fromPop && history.state && history.state.sheet) history.back();
 }
@@ -90,7 +91,7 @@ function closeSheet(fromPop) {
 let TICK = null, tickBack = false;   // tickBack: our own step back is on its way
 function tickOn(cancel) { TICK = cancel; if (!history.state || !history.state.tick) history.pushState({ tick: 1 }, ''); }
 function tickOff(fromPop) { if (!TICK) return; TICK = null; if (!fromPop && history.state && history.state.tick) { tickBack = true; history.back(); } }
-const val = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+const val = (id) => { const el = document.getElementById(id); const v = el ? el.value.trim() : ''; return v === '__new' ? '' : v; };   // '__new' is the "+ New series" line of a series list, never a value
 const opt = (v, label, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(label)}</option>`;
 
 // ------------------------------------------------------------------ photos: private files opened through short-lived links
@@ -174,6 +175,25 @@ function setChannel(beta) {
   if ((CHANNEL === 'beta') === !!beta) return route();
   location.replace((beta ? 'beta/' : '../') + '#/more');
 }
+// ------------------------------------------------------------------ trying the app out as a printer or an employee (owner only)
+// The server keeps a dummy company and two dummy logins. It hands this app a one-time password for the one asked for;
+// the owner's own login is put aside on this phone and taken up again with "Back to my login".
+const TESTKEY = 'printing_own_login';
+ACT.testEnter = (btn) => busy(btn, async () => {
+  const kind = btn.dataset.id, r = await rpc('test_enter', { p_kind: kind });
+  const own = (await sb.auth.getSession()).data.session; if (!own) throw new Error('Please log in again.');
+  try { localStorage.setItem(TESTKEY, JSON.stringify({ a: own.access_token, r: own.refresh_token })); } catch (e) { throw new Error('This browser cannot keep your login aside. Try in the app.'); }
+  const { error } = await sb.auth.signInWithPassword({ email: r.email, password: r.password });
+  if (error) { localStorage.removeItem(TESTKEY); throw new Error('Could not open the test login. Try again.'); }
+  closeSheet(); S.me = null; location.hash = '#/'; await enter();
+  toast(kind === 'printer' ? 'You are now seeing what a printer sees.' : 'You are now seeing what an employee sees.');
+});
+ACT.testBack = (btn) => busy(btn, async () => {
+  let own = null; try { own = JSON.parse(localStorage.getItem(TESTKEY) || 'null'); } catch (e) { }
+  try { localStorage.removeItem(TESTKEY); } catch (e) { }
+  if (own) { const { error } = await sb.auth.setSession({ access_token: own.a, refresh_token: own.r }); if (!error) { S.me = null; location.hash = '#/more'; await enter(); return; } }
+  await logout(true); toast('Log in again with your own login.');   // the login put aside is gone or too old
+});
 ACT.betaOff = () => setChannel(false);
 ACT.betaOn = () => setChannel(true);
 ACT.betaSheet = () => sheet(`<h2>Beta version</h2><p>This ${DEVICE} is using the Beta version of Printing. New builds come here first, before everyone gets them.</p>
@@ -189,7 +209,7 @@ window.onPushToken = (t) => {
 };
 let pushRoute = null;
 window.onPushOpen = (r) => { if (!/^#\/[a-z]+(\/[0-9a-f-]+)?$/.test(r || '')) return; if (S.me && $('#view')) { closeSheet(); if (location.hash === r) route(); else location.hash = r; } else pushRoute = r; };
-function pushStart() { try { if (window.Android && window.Android.pushStart) window.Android.pushStart(); } catch (e) { } }
+function pushStart() { if (S.me && S.me.is_test) return; try { if (window.Android && window.Android.pushStart) window.Android.pushStart(); } catch (e) { } }   // a try-out login never takes over the phone's notifications
 async function pushStop() { let t = ''; try { t = localStorage.getItem('push_token') || ''; } catch (e) { } if (t) { try { await sb.rpc('push_unregister', { p_token: t }); } catch (e) { } } }
 ACT.retry = () => showGate();
 ACT.setup = (btn) => busy(btn, async () => {
@@ -207,8 +227,11 @@ async function signIn(user, pass) {
 }
 async function enter() {
   try { S.me = await rpc('me'); } catch (e) { if (!S.me) { await sb.auth.signOut().catch(() => { }); await showGate(); toast(friendly(e), true); } return; }
-  if (isPrinter()) { try { S.bosses = await rpc('list_bosses'); } catch (e) { S.bosses = []; } } else await loadLookups();
-  $('#app').innerHTML = `<header class="top" id="top"></header><main id="view"></main><nav class="tabs" id="tabs"></nav><button class="fab" id="fab" data-act="add" hidden aria-label="Add design">+</button>`;
+  if (isPrinter()) {
+    try { S.bosses = await rpc('list_bosses'); } catch (e) { S.bosses = []; }
+    S.pseries = []; if (S.me.can_series) { try { S.pseries = await rpc('series_names'); } catch (e) { } }   // only where the owner lets this printer suggest a series
+  } else await loadLookups();
+  $('#app').innerHTML = `${S.me.is_test ? `<div id="testbar"><span>Trying the ${S.me.role === 'printer' ? "printer's" : "employee's"} view</span><button data-act="testBack">Back to my login</button></div>` : ''}<header class="top" id="top"></header><main id="view"></main><nav class="tabs" id="tabs"></nav><button class="fab" id="fab" data-act="add" hidden aria-label="Add design">+</button>`;
   const shared = S.pendingShare; if (shared && !canAdd()) S.pendingShare = null;
   const want = (shared && canAdd()) ? '#/add' : (shared && canMarket() ? '#/market' : (pushRoute || ((!location.hash || location.hash === '#/') ? home() : location.hash))); pushRoute = null;
   if (location.hash !== want) location.hash = want; else await route();
@@ -222,6 +245,7 @@ async function refreshMe() {
   try { S.me = await rpc('me'); drawTabs(); drawBell(); } catch (e) { }
 }
 async function logout(silent) {
+  try { localStorage.removeItem(TESTKEY); } catch (e) { }
   if (!silent) await pushStop();
   S.me = null; try { await sb.auth.signOut(); } catch (e) { }
   links = {}; try { localStorage.removeItem('links'); } catch (e) { }
@@ -243,7 +267,14 @@ function tabsFor() {
 let current = '';
 function drawTabs() {
   const el = $('#tabs'); if (!el) return;
-  el.innerHTML = tabsFor().map(([k, label, ic]) => `<a href="#/${k}" class="${current === k ? 'on' : ''}">${ICON[ic]}${label}${S.me[k] ? `<span class="dot">${S.me[k]}</span>` : ''}</a>`).join('');
+  el.innerHTML = tabsFor().map(([k, label, ic]) => `<a href="#/${k}" class="${current === k ? 'on' : ''}">${ICON[ic]}${label}${tabDots(k)}</a>`).join('');
+}
+// the number circles on a tab. To-Do has two: red for New, yellow for Follow up. A printer's My designs counts what was sent back.
+function tabDots(k) {
+  const m = S.me || {}, dot = (n, cls) => (n ? `<span class="dot ${cls || ''}">${n > 99 ? '99+' : n}</span>` : '');
+  if (k === 'todo' && m.todo_new != null) return dot(m.todo_new) + dot(m.todo_follow, 'amber left');
+  if (k === 'mine') return isPrinter() ? dot(m.sent_back) : '';
+  return dot(m[k]);
 }
 function drawBell() { const b = $('#bell'); if (b) b.innerHTML = ICON.bell + (S.me.unseen ? `<span class="dot">${S.me.unseen > 99 ? '99+' : S.me.unseen}</span>` : ''); }
 function setTop(title, back) {
@@ -370,7 +401,7 @@ PAGES.mine = async (view, _a, alive) => {
     const c = await rpc('design_counts', { p_printer: null }); if (!alive()) return;
     const F = [['', 'All', c.total], ['pending', 'Waiting', c.pending], ['sent_back', 'Sent back', c.sent_back], ['archive', 'Not selected', c.archived]];
     if (!F.some((f) => f[0] === st.f)) st.f = '';
-    view.innerHTML = `<div class="chips">${F.map(([k, l, n]) => `<button class="chip" data-s="${k}">${l} (${n})</button>`).join('')}</div><div id="g"></div>`;
+    view.innerHTML = `<div class="chips">${F.map(([k, l, n]) => `<button class="chip ${k === 'sent_back' && n ? 'hot' : ''}" data-s="${k}">${l} (${n})</button>`).join('')}</div><div id="g"></div>`;   // Sent back stays red until the corrected design is uploaded
     const draw = () => grid($('#g'), () => ({ p_view: st.f || 'all' }), `<div class="empty"><b>${c.total ? 'Nothing in this list' : 'No designs yet'}</b>${c.total ? '' : 'Tap + to send a design for approval.'}</div>`, alive, { status: true });
     chipRow(view, () => st.f, (v) => { st.f = v; draw(); });
     await draw(); return;
@@ -395,9 +426,9 @@ PAGES.pseries = async (view, _a, alive) => {
   setTop('Series');
   const st = PAGES.pseries.st || (PAGES.pseries.st = { s: '' });
   const c = await rpc('design_counts', { p_printer: null }); if (!alive()) return;
-  const ser = c.series.sort(byName); if (!ser.some((x) => x.id === st.s)) st.s = '';
-  view.innerHTML = `<div class="chips"><button class="chip" data-s="">All approved (${c.approved})</button>${ser.map((x) => `<button class="chip" data-s="${x.id}">${esc(x.name)} (${x.n})</button>`).join('')}</div><div id="g"></div>`;
-  const draw = () => grid($('#g'), () => ({ p_view: 'library', p_series: st.s || null }), '<div class="empty"><b>No approved designs yet</b>A series shows here once one of your designs is approved for it.</div>', alive);
+  const ser = c.series.sort(byName), wait = c.noseries || 0; if (st.s === 'none' ? !wait : !ser.some((x) => x.id === st.s)) st.s = '';
+  view.innerHTML = `<div class="chips"><button class="chip" data-s="">All approved (${c.approved})</button>${wait ? `<button class="chip" data-s="none">Series pending (${wait})</button>` : ''}${ser.map((x) => `<button class="chip" data-s="${x.id}">${esc(x.name)} (${x.n})</button>`).join('')}</div><div id="g"></div>`;
+  const draw = () => grid($('#g'), () => (st.s === 'none' ? { p_view: 'noseries', p_series: null } : { p_view: st.s ? 'library' : 'approved', p_series: st.s || null }), '<div class="empty"><b>No approved designs yet</b>A series shows here once one of your designs is approved for it.</div>', alive);
   chipRow(view, () => st.s, (v) => { st.s = v; draw(); });
   await draw();
 };
