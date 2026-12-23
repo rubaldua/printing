@@ -10,3 +10,5 @@ Printing server and can be opened only with a login.
 - `beta/` is the **Beta** copy, where a new build goes first.
 
 The files here are published automatically. Please do not edit them by hand.
+
+The published files are on the `gh-pages` branch.
