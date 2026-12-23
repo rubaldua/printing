@@ -1,0 +1,413 @@
+'use strict';
+/* Printing - design library for Dua Garments. Core: server calls, login, navigation, design lists. */
+const CFG = window.PRINTING_TEST || window.PRINTING;
+const DEVICE = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || '') ? 'phone' : 'computer';
+const CHANNEL = window.PRINTING_CHANNEL === 'beta' ? 'beta' : 'live', BUILD = window.PRINTING_BUILD || '';   // which copy of the screens this is, and its build
+const sb = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
+const LOGIN_DOMAIN = '@dua-printing.local';
+const S = { me: null, series: [], printers: [], bosses: [], settings: {}, pendingShare: null, addSeries: null, addRequest: null };
+const PAGES = {}, ACT = {};
+let QUEUE = null;   // the designs waiting in Approvals, in order, while the owner goes through them one after another
+const qOn = (id) => !!(QUEUE && S.me && ['owner', 'boss'].includes(S.me.role) && QUEUE.ids.includes(id));
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (n) => (n == null || n === '' ? '-' : '\u20B9' + (+n).toLocaleString('en-IN', { maximumFractionDigits: 2 }));
+const fdate = (s) => (s ? new Date(s.length === 10 ? s + 'T00:00:00' : s).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '-');
+const ftime = (s) => new Date(s).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); }));
+const role = () => (S.me ? S.me.role : null);
+const isMgr = () => ['owner', 'boss'].includes(role());
+const isPrinter = () => role() === 'printer';
+// designs: owner, boss and printers always; an employee only when the login is allowed to upload designs for printers
+const canAdd = () => ['owner', 'boss', 'printer'].includes(role()) || (role() === 'employee' && !!S.me.can_upload);
+const canMarket = () => ['owner', 'boss', 'employee'].includes(role());   // market photos: every Dua Garments login except view-only
+const canRequest = () => !!(S.me && S.me.can_request);
+const STATUS = { pending: 'Waiting for approval', approved: 'Approved', sent_back: 'Sent back', archived: 'Not selected' };
+const ROLES = { owner: 'Owner', boss: 'Boss', employee: 'Employee', viewer: 'View only', printer: 'Printer' };
+const AREAS = { front: 'Front', back: 'Back', arms: 'Arms', lower: 'Lower', other: 'Other' };
+const ICON = {
+  library: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
+  approvals: '<svg viewBox="0 0 24 24"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>',
+  printers: '<svg viewBox="0 0 24 24"><path d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6"/></svg>',
+  archive: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
+  mine: '<svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 0 0 4 0"/></svg>',
+  back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
+  mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>',
+  series: '<svg viewBox="0 0 24 24"><path d="M12 3l9 4.5-9 4.5-9-4.5z"/><path d="M3 12l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>',
+  lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+  menu: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+  market: '<svg viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6L5 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>',
+  todo: '<svg viewBox="0 0 24 24"><path d="M10 6h10M10 12h10M10 18h10M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>',
+  noseries: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  requests: '<svg viewBox="0 0 24 24"><path d="M4 13l2-8h12l2 8v6H4v-6z"/><path d="M4 13h5a3 3 0 0 0 6 0h5"/></svg>'
+};
+
+// ------------------------------------------------------------------ small UI helpers
+let toastTimer;
+function toast(msg, bad) {
+  const t = $('#toast'); t.textContent = msg; t.className = bad ? 'bad' : ''; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, bad ? 5000 : 2600);
+}
+function friendly(e) {
+  const m = (e && e.message) || String(e);
+  if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return 'No internet connection. Please try again.';
+  if (/schema cache|PGRST/i.test(m)) return 'Please update the app to the latest version.';
+  if (/Invalid login credentials/i.test(m)) return 'Wrong username or password.';
+  return m;
+}
+async function rpc(fn, args) {
+  const { data, error } = await sb.rpc(fn, args || {});
+  if (error) {
+    if (/log in again/i.test(error.message || '')) { await logout(true); }
+    throw new Error(friendly(error));
+  }
+  return data;
+}
+// run a button's work once: the button is switched off while it runs, errors are shown
+async function busy(btn, fn) {
+  if (btn && btn.disabled) return;
+  const old = btn ? btn.textContent : ''; if (btn) { btn.disabled = true; btn.dataset.old = old; }
+  try { return await fn(); } catch (e) { toast(friendly(e), true); } finally { if (btn && document.contains(btn)) { btn.disabled = false; } }
+}
+function sheet(html) {
+  const s = $('#sheet'); s.innerHTML = `<div class="box">${html}</div>`; s.hidden = false;
+  if (!history.state || !history.state.sheet) history.pushState({ sheet: 1 }, '');
+}
+function closeSheet(fromPop) {
+  const s = $('#sheet'); if (s.hidden) return; s.hidden = true; s.innerHTML = '';
+  if (window.onSheetClose) window.onSheetClose();
+  if (!fromPop && history.state && history.state.sheet) history.back();
+}
+// ticking several things: the back button first leaves the ticking, like it closes a sheet
+let TICK = null, tickBack = false;   // tickBack: our own step back is on its way
+function tickOn(cancel) { TICK = cancel; if (!history.state || !history.state.tick) history.pushState({ tick: 1 }, ''); }
+function tickOff(fromPop) { if (!TICK) return; TICK = null; if (!fromPop && history.state && history.state.tick) { tickBack = true; history.back(); } }
+const val = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+const opt = (v, label, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(label)}</option>`;
+
+// ------------------------------------------------------------------ photos: private files opened through short-lived links
+const LINK_HOURS = 20;
+let links = {};
+try { links = JSON.parse(localStorage.getItem('links') || '{}'); } catch (e) { links = {}; }
+const fresh = (p) => links[p] && Date.now() - links[p].t < LINK_HOURS * 3600e3;
+function saveLinks() {
+  const keys = Object.keys(links);
+  if (keys.length > 1500) keys.sort((a, b) => links[a].t - links[b].t).slice(0, keys.length - 1000).forEach((k) => delete links[k]);
+  try { localStorage.setItem('links', JSON.stringify(links)); } catch (e) { }
+}
+async function linkFor(paths) {
+  const need = [...new Set(paths.filter((p) => p && !fresh(p)))];
+  for (let i = 0; i < need.length; i += 60) {
+    const { data } = await sb.storage.from('media').createSignedUrls(need.slice(i, i + 60), 86400);
+    (data || []).forEach((d) => { if (d.signedUrl) links[d.path] = { u: d.signedUrl, t: Date.now() }; });
+  }
+  if (need.length) saveLinks();
+  return paths.map((p) => (links[p] ? links[p].u : null));
+}
+const img = (p, cls) => (p ? `<img ${cls ? `class="${cls}" ` : ''}data-p="${esc(p)}" alt="" loading="lazy">` : '');
+async function hydrate(root) {
+  const imgs = $$('img[data-p]:not([src])', root || document); if (!imgs.length) return;
+  try { await linkFor(imgs.map((i) => i.dataset.p)); } catch (e) { }
+  imgs.forEach((i) => { const l = links[i.dataset.p]; if (l) { i.src = l.u; i.onerror = () => { delete links[i.dataset.p]; i.classList.add('broken'); }; } else i.classList.add('broken'); });
+}
+
+// ------------------------------------------------------------------ login and first-time setup
+async function boot() {
+  window.addEventListener('hashchange', route);
+  window.addEventListener('popstate', (e) => {
+    tickBack = false;
+    if (!$('#sheet').hidden && !(e.state && e.state.sheet)) closeSheet(true);
+    if (!$('#viewer').hidden && !(e.state && e.state.viewer)) closeViewer(true);
+    if (TICK && !(e.state && (e.state.tick || e.state.sheet || e.state.viewer))) { const c = TICK; TICK = null; c(); }
+  });
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]'); if (!el) { if (e.target.id === 'sheet') closeSheet(); return; }
+    const fn = ACT[el.dataset.act]; if (fn) { e.preventDefault(); fn(el, e); }
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (S.me) refreshMe(); checkBuild(); } });
+  setInterval(() => { if (!document.hidden && S.me) refreshMe(); }, 90000);
+  try {
+    const { data } = await sb.auth.getSession();
+    if (data && data.session) { await enter(); return; }
+  } catch (e) { }
+  await showGate();
+}
+async function showGate() {
+  let setup = false;
+  try { setup = await rpc('needs_setup'); } catch (e) {
+    $('#app').innerHTML = `<div class="login"><div class="logo">P</div><h1>Printing</h1><p class="sub">${esc(friendly(e))}</p><button class="btn full" data-act="retry">Try again</button></div>`; return;
+  }
+  $('#app').innerHTML = setup ? `
+    <div class="login"><div class="logo">P</div><h1>Printing</h1><p class="sub">First-time setup: create the owner login</p>
+    <label class="f">Your name<input id="s_name" autocomplete="name"></label>
+    <label class="f">Username (for logging in)<input id="s_user" autocapitalize="none" autocomplete="username" placeholder="for example: rubal"></label>
+    <label class="f">Password<input id="s_pass" type="password" autocomplete="new-password"></label>
+    <label class="f">Password again<input id="s_pass2" type="password" autocomplete="new-password"></label>
+    <button class="btn full" data-act="setup">Create owner login</button></div>` : `
+    <div class="login"><div class="logo">P</div><h1>Printing</h1><p class="sub">Dua Garments design library</p>
+    <label class="f">Username<input id="l_user" autocapitalize="none" autocomplete="username"></label>
+    <label class="f">Password<input id="l_pass" type="password" autocomplete="current-password"></label>
+    <button class="btn full" data-act="login">Log in</button>${CHANNEL === 'beta' ? `<p class="small mute center" style="margin-top:18px">This ${DEVICE} is on the Beta version. <a href="#" data-act="betaOff">Switch to Live</a></p>` : ''}</div>`;
+}
+// ------------------------------------------------------------------ new builds, and the Beta copy of the screens
+// The screens are loaded from the internet. When a newer build is online, the app reloads itself at a quiet moment.
+let NEWBUILD = '', buildAsked = 0;
+async function checkBuild() {
+  if (!BUILD || Date.now() - buildAsked < 5 * 60e3) return; buildAsked = Date.now();
+  try { const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return; const v = await r.json(); if (v && v.build && String(v.build) !== BUILD) { NEWBUILD = String(v.build); applyBuild(); } } catch (e) { }
+}
+function applyBuild() {
+  if (!NEWBUILD) return;
+  const quiet = $('#sheet').hidden && $('#viewer').hidden && !TICK && !$('.crop') && !['add', 'color'].includes(current) && (typeof R === 'undefined' || R.state === 'idle');
+  if (quiet) location.reload();
+}
+function setChannel(beta) {
+  try { if (beta) localStorage.setItem('printing_channel', 'beta'); else localStorage.removeItem('printing_channel'); } catch (e) { }
+  if ((CHANNEL === 'beta') === !!beta) return route();
+  location.replace((beta ? 'beta/' : '../') + '#/more');
+}
+ACT.betaOff = () => setChannel(false);
+ACT.betaOn = () => setChannel(true);
+ACT.betaSheet = () => sheet(`<h2>Beta version</h2><p>This ${DEVICE} is using the Beta version of Printing. New builds come here first, before everyone gets them.</p>
+  <p class="small mute">Beta works on the same real designs, photos and logins as the Live version. Whatever you do here is real.</p>
+  <button class="btn full" data-act="betaOff">Switch this ${DEVICE} to Live</button>`);
+ACT.betaAsk = () => sheet(`<h2>Use the Beta version?</h2><p>New builds come to Beta first, so you can try them before they go Live for everyone. Only this ${DEVICE} changes.</p>
+  <p class="small mute">Beta works on the same real designs, photos and logins. Whatever you do there is real. You can switch back any time from the BETA mark at the top.</p>
+  <button class="btn full" data-act="betaOn">Switch this ${DEVICE} to Beta</button>`);
+// ------------------------------------------------------------------ notifications on the phone (Android app only)
+window.onPushToken = (t) => {
+  if (!t) return; try { localStorage.setItem('push_token', t); } catch (e) { }
+  if (S.me) rpc('push_register', { p_token: t, p_device: (navigator.userAgent || '').slice(0, 150) }).catch(() => { });
+};
+let pushRoute = null;
+window.onPushOpen = (r) => { if (!/^#\/[a-z]+(\/[0-9a-f-]+)?$/.test(r || '')) return; if (S.me && $('#view')) { closeSheet(); if (location.hash === r) route(); else location.hash = r; } else pushRoute = r; };
+function pushStart() { try { if (window.Android && window.Android.pushStart) window.Android.pushStart(); } catch (e) { } }
+async function pushStop() { let t = ''; try { t = localStorage.getItem('push_token') || ''; } catch (e) { } if (t) { try { await sb.rpc('push_unregister', { p_token: t }); } catch (e) { } } }
+ACT.retry = () => showGate();
+ACT.setup = (btn) => busy(btn, async () => {
+  const name = val('s_name'), user = val('s_user').toLowerCase(), pass = $('#s_pass').value;
+  if (pass !== $('#s_pass2').value) throw new Error('The two passwords are not the same.');
+  await rpc('claim_owner', { p_username: user, p_name: name, p_password: pass });
+  await signIn(user, pass);
+});
+ACT.login = (btn) => busy(btn, () => signIn(val('l_user').toLowerCase(), $('#l_pass').value));
+async function signIn(user, pass) {
+  if (!user || !pass) throw new Error('Enter your username and password.');
+  const { error } = await sb.auth.signInWithPassword({ email: user + LOGIN_DOMAIN, password: pass });
+  if (error) throw new Error(friendly(error));
+  await enter();
+}
+async function enter() {
+  try { S.me = await rpc('me'); } catch (e) { if (!S.me) { await sb.auth.signOut().catch(() => { }); await showGate(); toast(friendly(e), true); } return; }
+  if (isPrinter()) { try { S.bosses = await rpc('list_bosses'); } catch (e) { S.bosses = []; } } else await loadLookups();
+  $('#app').innerHTML = `<header class="top" id="top"></header><main id="view"></main><nav class="tabs" id="tabs"></nav><button class="fab" id="fab" data-act="add" hidden aria-label="Add design">+</button>`;
+  const shared = S.pendingShare; if (shared && !canAdd()) S.pendingShare = null;
+  const want = (shared && canAdd()) ? '#/add' : (shared && canMarket() ? '#/market' : (pushRoute || ((!location.hash || location.hash === '#/') ? home() : location.hash))); pushRoute = null;
+  if (location.hash !== want) location.hash = want; else await route();
+  if (shared && !canAdd() && canMarket()) setTimeout(() => sharedToMarket(shared), 400);
+  pushStart();
+}
+async function loadLookups() {
+  const [s, p, b, g] = await Promise.all([rpc('list_series'), rpc('list_printers'), rpc('list_bosses'), rpc('get_settings')]); S.series = s; S.printers = p; S.bosses = b; S.settings = g || {};
+}
+async function refreshMe() {
+  try { S.me = await rpc('me'); drawTabs(); drawBell(); } catch (e) { }
+}
+async function logout(silent) {
+  if (!silent) await pushStop();
+  S.me = null; try { await sb.auth.signOut(); } catch (e) { }
+  links = {}; try { localStorage.removeItem('links'); } catch (e) { }
+  location.hash = ''; await showGate(); if (silent) toast('Please log in again.', true);
+}
+ACT.logout = () => logout();
+
+// ------------------------------------------------------------------ navigation
+const home = () => (isPrinter() ? '#/mine' : '#/library');
+function tabsFor() {
+  const r = role();
+  if (r === 'printer') return [['mine', 'My designs', 'library'], ['requests', 'Requests', 'requests'], ['pseries', 'Series', 'series']];
+  const t = [['library', 'Library', 'library']];
+  if (isMgr()) t.push(['approvals', 'Approvals', 'approvals'], ['market', 'Market photos', 'market']);
+  if (r === 'employee') t.push(['todo', 'To-Do', 'todo'], ['market', 'Market photos', 'market'], ['printers', 'Printers', 'printers']);
+  t.push(['noseries', 'Series pending', 'noseries']);
+  return t;
+}
+let current = '';
+function drawTabs() {
+  const el = $('#tabs'); if (!el) return;
+  el.innerHTML = tabsFor().map(([k, label, ic]) => `<a href="#/${k}" class="${current === k ? 'on' : ''}">${ICON[ic]}${label}${S.me[k] ? `<span class="dot">${S.me[k]}</span>` : ''}</a>`).join('');
+}
+function drawBell() { const b = $('#bell'); if (b) b.innerHTML = ICON.bell + (S.me.unseen ? `<span class="dot">${S.me.unseen > 99 ? '99+' : S.me.unseen}</span>` : ''); }
+function setTop(title, back) {
+  $('#top').innerHTML = `${back ? `<button class="icon back" data-act="back" aria-label="Back">${ICON.back}</button>` : `<button class="icon menu" data-act="drawer" aria-label="Menu">${ICON.menu}</button>`}<h1>${esc(title)}</h1>${CHANNEL === 'beta' ? '<button class="betamark" data-act="betaSheet">BETA</button>' : ''}<button class="icon" id="bell" data-act="alerts" aria-label="Alerts"></button>`;
+  drawBell();
+}
+ACT.back = () => { if (history.length > 1) history.back(); else location.hash = home(); };
+ACT.alerts = () => { location.hash = '#/alerts'; };
+ACT.add = () => { if (current === 'market') return pickPhotos(marketSheet); S.addRequest = null; S.addSeries = current === 'library' && PAGES.library.st ? PAGES.library.st.series : null; location.hash = '#/add'; };
+let routeNo = 0;
+async function route() {
+  if (!S.me || !$('#view')) return;
+  closeSheet(true);
+  if (history.state && history.state.tick && !TICK && !tickBack) { tickBack = true; history.back(); }   // a left-over step from ticking that is no longer on
+  const parts = location.hash.replace(/^#\/?/, '').split('/'); const name = parts[0] || home().slice(2);
+  const page = PAGES[name]; if (!page) { location.hash = home(); return; }
+  if (!['design', 'approvals', 'add', 'color'].includes(name)) QUEUE = null;
+  if (typeof closeDrawer === 'function') closeDrawer();
+  if (typeof MQ !== 'undefined' && !['mphoto', 'market', 'gallery', 'trips'].includes(name)) MQ = null;
+  current = name; const no = ++routeNo; const view = $('#view');
+  const isTab = tabsFor().some((t) => t[0] === name) || menuItems().some((t) => t[0] === name);   // every page of the bottom bar and the side menu
+  $('#tabs').hidden = !isTab; $('#fab').hidden = !((canAdd() && ['library', 'mine'].includes(name)) || (name === 'market' && canMarket()));
+  if (NEWBUILD && isTab) { applyBuild(); }
+  drawTabs(); view.innerHTML = '<div class="spin"></div>'; window.scrollTo(0, 0);
+  try { await page(view, parts.slice(1), () => no === routeNo); } catch (e) { if (no === routeNo) view.innerHTML = `<div class="empty"><b>Could not load</b>${esc(friendly(e))}<br><br><button class="btn" data-act="reload">Try again</button></div>`; }
+}
+ACT.reload = () => route();
+
+// ------------------------------------------------------------------ design lists
+function tile(d, o) {
+  o = o || {}; const tags = [];
+  if (o.status || d.status !== 'approved') tags.push(`<span class="pill ${d.status}">${STATUS[d.status]}</span>`);
+  if (d.status === 'approved' && d.pending) tags.push('<span class="pill pending">New version waiting</span>');
+  if (d.exception) tags.push('<span class="pill exc">Exception</span>');
+  if (d.pending_color) tags.push('<span class="pill pending">Colour waiting</span>');
+  const l2 = [d.series, isPrinter() ? null : d.printer].filter(Boolean).join(' \u00B7 ') || (d.copy_of ? 'Copy of ' + d.copy_of : '\u00A0');
+  return `<a class="tile" href="#/design/${d.id}"><div class="ph">${img(d.thumb)}<div class="tags">${tags.join('')}</div></div>
+    <div class="meta"><div class="l1"><span>${esc(d.code)}</span><span>${d.rate != null ? money(d.rate) : ''}</span></div><div class="l2">${esc(l2)}</div>${d.also && d.also.length ? `<div class="also">Also in ${esc(d.also.length === 1 ? d.also[0] : d.also.length + ' series')}</div>` : ''}</div></a>`;
+}
+// a grid that loads one page at a time. filters() returns the list_designs arguments.
+async function grid(box, filters, emptyHtml, alive, o) {
+  const PAGE = 30; let offset = 0;
+  box.innerHTML = '<div class="spin"></div>';
+  const load = async () => {
+    const r = await rpc('list_designs', Object.assign({ p_view: 'library', p_series: null, p_printer: null, p_search: null, p_limit: PAGE, p_offset: offset }, filters()));
+    if (alive && !alive()) return;
+    if (offset === 0) box.innerHTML = r.items.length ? '<div class="grid"></div>' : emptyHtml;
+    const g = $('.grid', box); if (!g) return;
+    g.insertAdjacentHTML('beforeend', r.items.map((d) => tile(d, o)).join(''));
+    offset += r.items.length; const old = $('.more', box); if (old) old.remove();
+    if (offset < r.total) { box.insertAdjacentHTML('beforeend', `<button class="btn soft more">Show more (${r.total - offset})</button>`); $('.more', box).onclick = (e) => busy(e.target, load); }
+    hydrate(box);
+  };
+  await load();
+}
+// a row of filter chips: tap one to filter, tap it again to remove the filter (back to the first chip)
+function chipRow(root, get, set, attr) {
+  attr = attr || 's'; const all = $$('.chip[data-' + attr + ']', root);
+  const paint = () => all.forEach((x) => x.classList.toggle('on', x.dataset[attr] === get()));
+  all.forEach((c) => { c.onclick = () => { set(c.dataset[attr] === get() ? all[0].dataset[attr] : c.dataset[attr]); paint(); }; });
+  paint();
+}
+function searchBox(ph) { return `<input class="in search" id="q" type="search" placeholder="${esc(ph)}" enterkeyhint="search">`; }
+function onSearch(fn) { const q = $('#q'); if (!q) return; let t; q.oninput = () => { clearTimeout(t); t = setTimeout(fn, 350); }; }
+
+PAGES.library = async (view, _a, alive) => {
+  setTop('Library');
+  const st = PAGES.library.st || (PAGES.library.st = { series: null });
+  const chips = [`<button class="chip ${st.series ? '' : 'on'}" data-s="">All</button>`].concat(S.series.filter((s) => s.active).map((s) => `<button class="chip ${st.series === s.id ? 'on' : ''}" data-s="${s.id}">${esc(s.name)}</button>`));
+  view.innerHTML = `${searchBox('Search by code, tag or printer')}<div class="chips">${chips.join('')}</div><div id="g"></div>`;
+  const draw = () => grid($('#g'), () => ({ p_view: 'library', p_series: st.series, p_search: val('q') || null }),
+    `<div class="empty"><b>No designs here yet</b>${canAdd() ? 'Tap + to add the first design.' : 'Approved designs will show here.'}</div>`, alive);
+  chipRow(view, () => st.series || '', (v) => { st.series = v || null; draw(); });
+  onSearch(draw); await draw();
+};
+
+PAGES.archive = async (view, _a, alive) => {
+  setTop('Archive');
+  view.innerHTML = `${searchBox('Search not-selected designs')}<div id="g"></div>`;
+  const draw = () => grid($('#g'), () => ({ p_view: 'archive', p_search: val('q') || null }),
+    '<div class="empty"><b>Nothing in the archive</b>Designs that were shown but not selected are kept here.</div>', alive, { status: false });
+  onSearch(draw); await draw();
+};
+
+PAGES.approvals = async (view, _a, alive) => {
+  setTop('Approvals');
+  const r = await rpc('list_designs', { p_view: 'approvals', p_series: null, p_printer: null, p_search: null, p_limit: 100, p_offset: 0 });
+  if (!alive()) return;
+  // designs uploaded together are shown as one batch with "Approve all"; each can still be opened on its own
+  const groups = {}; r.items.forEach((d) => { if (d.batch_id && d.pending) (groups[d.batch_id] = groups[d.batch_id] || []).push(d); });
+  const done = new Set(), out = [], rows = [], order = [];
+  const flush = () => { if (rows.length) { out.push(`<div class="list">${rows.join('')}</div>`); rows.length = 0; } };
+  const sel = (d) => (d.selected ? `<div class="s who">${face(d.selected)}Selected by ${esc(d.selected.name)}</div>` : '');
+  const row = (d) => `<a href="#/design/${d.id}"><div class="th">${img(d.thumb)}</div><div class="grow"><div class="t">${esc(d.code)}${d.rate != null ? ' \u00B7 ' + money(d.rate) : ''}</div>
+    <div class="s">${esc(d.printer || '')}</div>${sel(d)}<div class="s"><span class="pill ${d.pending && d.status !== 'approved' ? 'pending' : 'info'}">${d.pending ? (d.status === 'approved' ? 'Replacement' : 'New design') : 'Colour matching'}</span></div></div><span class="go">\u203A</span></a>`;
+  r.items.forEach((d) => {
+    const g = d.batch_id && d.pending ? groups[d.batch_id] : null;
+    if (!g || g.length < 2) { rows.push(row(d)); order.push(d.id); return; }
+    if (done.has(d.batch_id)) return; done.add(d.batch_id); flush(); g.sort((a, b) => String(a.code).localeCompare(String(b.code), undefined, { numeric: true })); g.forEach((x) => order.push(x.id));
+    const same = g.every((x) => x.series_id === g[0].series_id) ? g[0].series_id : null;
+    const who = g[0].selected && g.every((x) => x.selected && x.selected.id === g[0].selected.id) ? g[0] : null;
+    out.push(`<div class="card batch"><h3>${g.length} designs together \u00B7 ${esc(g[0].printer || '')}</h3>${who ? sel(who) : ''}<div class="minis">${g.map((x) => `<a class="mini" href="#/design/${x.id}">${img(x.thumb)}</a>`).join('')}</div>
+      <div class="small mute" style="margin-bottom:8px">Tap a photo to go through them one by one: swipe for the next, and the next opens by itself after you decide.</div>
+      <label class="f">Series for all<select id="bs_${d.batch_id}">${seriesOptions(same, 'Decide later (series pending)')}</select></label>
+      <button class="btn green full" data-act="approveBatch" data-b="${d.batch_id}">Approve all ${g.length}</button></div>`);
+  });
+  flush();
+  QUEUE = order.length ? { ids: order, series: {} } : null;
+  view.innerHTML = out.length ? out.join('') : '<div class="empty"><b>Nothing waiting</b>New uploads, replacements and colour matchings will show here for your approval.</div>';
+  hydrate(view);
+};
+ACT.approveBatch = (btn) => busy(btn, async () => {
+  const s = val('bs_' + btn.dataset.b);
+  const r = await rpc('review_batch', { p_batch: btn.dataset.b, p_series: s || null, p_later: !s });
+  toast(`${r.approved} designs approved`); await loadLookups(); refreshMe(); route();
+});
+
+const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
+// printers: all my company's designs. employees: what I uploaded.
+PAGES.mine = async (view, _a, alive) => {
+  const st = PAGES.mine.st || (PAGES.mine.st = { f: '' });
+  if (isPrinter()) {
+    setTop(S.me.printer || 'My designs');
+    const c = await rpc('design_counts', { p_printer: null }); if (!alive()) return;
+    const F = [['', 'All', c.total], ['pending', 'Waiting', c.pending], ['sent_back', 'Sent back', c.sent_back], ['archive', 'Not selected', c.archived]];
+    if (!F.some((f) => f[0] === st.f)) st.f = '';
+    view.innerHTML = `<div class="chips">${F.map(([k, l, n]) => `<button class="chip" data-s="${k}">${l} (${n})</button>`).join('')}</div><div id="g"></div>`;
+    const draw = () => grid($('#g'), () => ({ p_view: st.f || 'all' }), `<div class="empty"><b>${c.total ? 'Nothing in this list' : 'No designs yet'}</b>${c.total ? '' : 'Tap + to send a design for approval.'}</div>`, alive, { status: true });
+    chipRow(view, () => st.f, (v) => { st.f = v; draw(); });
+    await draw(); return;
+  }
+  setTop('My uploads');
+  const r = await rpc('list_designs', { p_view: 'mine', p_series: null, p_printer: null, p_search: null, p_limit: 100, p_offset: 0 });
+  if (!alive()) return;
+  const F = [['', 'All'], ['pending', 'Waiting'], ['sent_back', 'Sent back'], ['approved', 'Approved']];
+  if (!F.some((f) => f[0] === st.f)) st.f = '';
+  const draw = () => {
+    const items = r.items.filter((d) => !st.f || d.status === st.f);
+    $('#g').innerHTML = items.length ? `<div class="grid">${items.map((d) => tile(d, { status: true })).join('')}</div>`
+      : `<div class="empty"><b>${r.items.length ? 'Nothing in this list' : 'No designs yet'}</b>${r.items.length ? '' : 'Tap + to add a design.'}</div>`;
+    hydrate($('#g'));
+  };
+  view.innerHTML = `<div class="chips">${F.map(([k, l]) => `<button class="chip" data-s="${k}">${l}${k ? ` (${r.items.filter((d) => d.status === k).length})` : ''}</button>`).join('')}</div><div id="g"></div>`;
+  chipRow(view, () => st.f, (v) => { st.f = v; draw(); });
+  draw();
+};
+// printers: approved designs, with a chip for each series they have approved designs in
+PAGES.pseries = async (view, _a, alive) => {
+  setTop('Series');
+  const st = PAGES.pseries.st || (PAGES.pseries.st = { s: '' });
+  const c = await rpc('design_counts', { p_printer: null }); if (!alive()) return;
+  const ser = c.series.sort(byName); if (!ser.some((x) => x.id === st.s)) st.s = '';
+  view.innerHTML = `<div class="chips"><button class="chip" data-s="">All approved (${c.approved})</button>${ser.map((x) => `<button class="chip" data-s="${x.id}">${esc(x.name)} (${x.n})</button>`).join('')}</div><div id="g"></div>`;
+  const draw = () => grid($('#g'), () => ({ p_view: 'library', p_series: st.s || null }), '<div class="empty"><b>No approved designs yet</b>A series shows here once one of your designs is approved for it.</div>', alive);
+  chipRow(view, () => st.s, (v) => { st.s = v; draw(); });
+  await draw();
+};
+
+// ------------------------------------------------------------------ bosses: a face photo and a name, picked for "Selected by" and "Who asked"
+function face(b) { return b ? `<span class="face">${b.photo ? img(b.photo) : `<i>${esc(String(b.name || '?').trim().charAt(0).toUpperCase())}</i>`}</span>` : ''; }
+function facePicker(id, sel, noneLabel) {
+  if (sel === 'me') sel = S.me.person && S.bosses.some((b) => b.id === S.me.person && b.active) ? S.me.person : null;   // the face attached to this login
+  const list = S.bosses.filter((b) => b.active || b.id === sel);
+  return `<div class="faces" id="${id}" data-v="${sel || ''}">${list.map((b) => `<button type="button" class="pick ${b.id === sel ? 'on' : ''}" data-b="${b.id}">${face(b)}<span>${esc(b.name)}</span></button>`).join('')}${noneLabel ? `<button type="button" class="pick ${sel ? '' : 'on'}" data-b=""><span class="face none"><i>\u2013</i></span><span>${esc(noneLabel)}</span></button>` : ''}</div>${list.length ? '' : `<div class="small mute" style="margin-top:4px">${isMgr() ? 'Add the people with their photos under Settings > People.' : (isPrinter() ? '' : 'The owner adds the people under Settings > People.')}</div>`}`;
+}
+const faceVal = (id) => { const el = document.getElementById(id); return el && el.dataset.v ? el.dataset.v : null; };
+document.addEventListener('click', (e) => { const p = e.target.closest('.faces .pick'); if (!p) return; const box = p.parentNode; box.dataset.v = p.dataset.b; [...box.children].forEach((c) => c.classList.toggle('on', c === p)); });
