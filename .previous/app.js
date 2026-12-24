@@ -45,6 +45,7 @@ const ICON = {
   stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
   menu: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
   market: '<svg viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6L5 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>',
+  dispatch: '<svg viewBox="0 0 24 24"><path d="M2.5 6h11v10h-11zM13.5 10h4l3.5 3.5V16h-7.5"/><circle cx="7" cy="18" r="1.9"/><circle cx="17" cy="18" r="1.9"/></svg>',
   todo: '<svg viewBox="0 0 24 24"><path d="M10 6h10M10 12h10M10 18h10M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>',
   noseries: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
   requests: '<svg viewBox="0 0 24 24"><path d="M4 13l2-8h12l2 8v6H4v-6z"/><path d="M4 13h5a3 3 0 0 0 6 0h5"/></svg>'
@@ -58,7 +59,7 @@ function toast(msg, bad) {
 }
 function friendly(e) {
   const m = (e && e.message) || String(e);
-  if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return 'No internet connection. Please try again.';
+  if (/Failed to fetch|NetworkError|\bLoad failed|network/i.test(m)) return 'No internet connection. Please try again.';   // \b: "Photo upload failed" is not a network error
   if (/schema cache|PGRST/i.test(m)) return 'Please update the app to the latest version.';
   if (/Invalid login credentials/i.test(m)) return 'Wrong username or password.';
   return m;
@@ -75,7 +76,7 @@ async function rpc(fn, args) {
 async function busy(btn, fn) {
   if (btn && btn.disabled) return;
   const old = btn ? btn.textContent : ''; if (btn) { btn.disabled = true; btn.dataset.old = old; }
-  try { return await fn(); } catch (e) { toast(friendly(e), true); } finally { if (btn && document.contains(btn)) { btn.disabled = false; } }
+  try { return await fn(); } catch (e) { if (!(e && e.silent)) toast(friendly(e), true); } finally { if (btn && document.contains(btn)) { btn.disabled = false; } }
 }
 function sheet(html) {
   const s = $('#sheet'); s.innerHTML = `<div class="box">${html}</div>`; s.hidden = false;
@@ -84,6 +85,7 @@ function sheet(html) {
 function closeSheet(fromPop) {
   const s = $('#sheet'); if (s.hidden) return; s.hidden = true; s.innerHTML = '';
   if (typeof newSeriesReset === 'function') newSeriesReset();
+  if (typeof newPrinterReset === 'function') newPrinterReset();
   if (window.onSheetClose) window.onSheetClose();
   if (!fromPop && history.state && history.state.sheet) history.back();
 }
@@ -91,7 +93,59 @@ function closeSheet(fromPop) {
 let TICK = null, tickBack = false;   // tickBack: our own step back is on its way
 function tickOn(cancel) { TICK = cancel; if (!history.state || !history.state.tick) history.pushState({ tick: 1 }, ''); }
 function tickOff(fromPop) { if (!TICK) return; TICK = null; if (!fromPop && history.state && history.state.tick) { tickBack = true; history.back(); } }
-const val = (id) => { const el = document.getElementById(id); const v = el ? el.value.trim() : ''; return v === '__new' ? '' : v; };   // '__new' is the "+ New series" line of a series list, never a value
+// ------------------------------------------------------------------ sending photos goes on by itself
+// An upload belongs to the app, not to the page it was started on: leaving that page does not stop it. A small bar on
+// every screen shows how far it is. When the connection drops it waits and carries on by itself; when something else
+// is wrong it stops and offers Retry. While an upload is on, the app does not reload itself for a new build.
+// work(job) does the sending and must be able to run again from where it stopped; it reports with job.tick(done, text).
+const UP = { jobs: [], timer: null, limit: { file: 180000, save: 60000 } };   // limit: how long one photo, or one save, may take before it is tried again
+const upBusy = () => UP.jobs.length > 0;
+const netErr = (e) => !(e && e.stop) && /No internet|Failed to fetch|NetworkError|\bLoad failed|network|timed? ?out/i.test((e && e.message) || String(e));
+// a request that never answers (the phone was asleep, the network changed) is given up after a while, so the upload can try again
+const within = (ms, p) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error('The connection timed out.')), ms); })]).finally(() => clearTimeout(t)); };
+const upGone = () => { const e = new Error('Upload stopped.'); e.silent = true; return e; };
+function upRun(btn, total, work, release) {
+  return new Promise((resolve, reject) => {
+    const j = { btn, total, done: 0, text: '', state: 'queued', error: '', tries: 0, work, release, resolve, reject };
+    j.tick = (done, text) => { j.done = done; if (text) j.text = text; upDraw(); };
+    UP.jobs.push(j); upDraw(); upNext();
+  });
+}
+async function upNext() {
+  if (UP.jobs.some((x) => x.state === 'run')) return;
+  const j = UP.jobs.find((x) => x.state === 'queued' || x.state === 'wait'); if (!j) return;
+  clearTimeout(UP.timer); j.state = 'run'; j.error = ''; upDraw();
+  let out, err = null;
+  try { out = await j.work(j); } catch (e) { err = e; }
+  if (!UP.jobs.includes(j)) return upNext();   // it was stopped or the login ended meanwhile
+  if (!err) { UP.jobs.splice(UP.jobs.indexOf(j), 1); upDraw(); j.resolve(out); return upNext(); }
+  if (netErr(err)) {   // no connection: wait, then carry on from where it stopped
+    j.state = 'wait'; j.tries++; upDraw();
+    UP.timer = setTimeout(upNext, Math.min(30000, 2000 * Math.pow(2, Math.min(j.tries - 1, 4)))); return;
+  }
+  if (j.btn && document.contains(j.btn)) { UP.jobs.splice(UP.jobs.indexOf(j), 1); if (j.release) j.release(); upDraw(); j.reject(err); return upNext(); }   // still on its page: the page shows what is wrong
+  j.state = 'stopped'; j.error = friendly(err); upDraw(); toast('Upload stopped. ' + j.error, true); upNext();
+}
+function upKick() { if (UP.jobs.some((x) => x.state === 'wait') && !UP.jobs.some((x) => x.state === 'run')) { clearTimeout(UP.timer); upNext(); } }
+function upDropAll() { clearTimeout(UP.timer); const all = UP.jobs; UP.jobs = []; all.forEach((j) => { if (j.release) j.release(); j.reject(upGone()); }); upDraw(); }
+function upDraw() {
+  const el = $('#upbar'); if (!el) return;
+  const j = UP.jobs.find((x) => x.state === 'run') || UP.jobs.find((x) => x.state === 'wait') || UP.jobs[0];
+  if (!j) { el.hidden = true; el.innerHTML = ''; return; }
+  const more = UP.jobs.length - 1, pct = j.total ? Math.round(100 * Math.min(j.done, j.total) / j.total) : 0;
+  const text = j.state === 'wait' ? `No internet. ${j.done} of ${j.total} sent. It carries on by itself.` : j.state === 'stopped' ? `Stopped at ${j.done} of ${j.total}. ${j.error}` : (j.text || 'Uploading...');
+  if (j.btn && document.contains(j.btn)) j.btn.textContent = j.state === 'wait' ? 'Waiting for internet...' : (j.text || j.btn.textContent);
+  el.className = j.state; el.hidden = false;
+  el.innerHTML = `<div class="r">${j.state === 'run' ? '<i class="sp"></i>' : ''}<span class="t">${esc(text)}${more > 0 ? ` <span class="m">\u00B7 ${more} more waiting</span>` : ''}</span>${j.state === 'stopped' ? '<button data-act="upRetry">Retry</button>' : ''}${j.state !== 'run' ? '<button class="x" data-act="upStopAsk" aria-label="Stop this upload">\u2715</button>' : ''}</div><div class="l"><i style="width:${pct}%"></i></div>`;
+}
+// after an upload that finished while the user was elsewhere: show the new things if a list is on screen and nothing is open
+function upLanded() {
+  if (!S.me || !['library', 'mine', 'approvals', 'market', 'gallery', 'noseries', 'todo'].includes(current)) return;
+  if (!$('#sheet').hidden || !$('#viewer').hidden || TICK) return;
+  const y = window.scrollY; route().then(() => window.scrollTo(0, y));
+}
+
+const val = (id) => { const el = document.getElementById(id); const v = el ? el.value.trim() : ''; return v === '__new' || v === '__newp' ? '' : v; };   // '__new' is the "+ New series" line of a series list, never a value
 const opt = (v, label, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(label)}</option>`;
 
 // ------------------------------------------------------------------ photos: private files opened through short-lived links
@@ -133,7 +187,9 @@ async function boot() {
     const el = e.target.closest('[data-act]'); if (!el) { if (e.target.id === 'sheet') closeSheet(); return; }
     const fn = ACT[el.dataset.act]; if (fn) { e.preventDefault(); fn(el, e); }
   });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (S.me) refreshMe(); checkBuild(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { upKick(); if (S.me) refreshMe(); checkBuild(); } });
+  window.addEventListener('online', upKick);
+  window.addEventListener('beforeunload', (e) => { if (upBusy() && !window.Android) { e.preventDefault(); e.returnValue = ''; } });   // a browser asks before closing the page in the middle of an upload
   setInterval(() => { if (!document.hidden && S.me) refreshMe(); }, 90000);
   try {
     const { data } = await sb.auth.getSession();
@@ -167,10 +223,12 @@ async function checkBuild() {
 }
 function applyBuild() {
   if (!NEWBUILD) return;
-  const quiet = $('#sheet').hidden && $('#viewer').hidden && !TICK && !$('.crop') && !['add', 'color'].includes(current) && (typeof R === 'undefined' || R.state === 'idle');
+  const quiet = $('#sheet').hidden && $('#viewer').hidden && !TICK && !$('.crop') && !['add', 'color'].includes(current) && (typeof R === 'undefined' || R.state === 'idle') && !upBusy();   // never in the middle of an upload
   if (quiet) location.reload();
 }
+const upHold = () => { if (!upBusy()) return false; toast('An upload is still running. Wait for it to finish first.', true); return true; };
 function setChannel(beta) {
+  if (upHold()) return;
   try { if (beta) localStorage.setItem('printing_channel', 'beta'); else localStorage.removeItem('printing_channel'); } catch (e) { }
   if ((CHANNEL === 'beta') === !!beta) return route();
   location.replace((beta ? 'beta/' : '../') + '#/more');
@@ -180,6 +238,7 @@ function setChannel(beta) {
 // the owner's own login is put aside on this phone and taken up again with "Back to my login".
 const TESTKEY = 'printing_own_login';
 ACT.testEnter = (btn) => busy(btn, async () => {
+  if (upHold()) return;
   const kind = btn.dataset.id, r = await rpc('test_enter', { p_kind: kind });
   const own = (await sb.auth.getSession()).data.session; if (!own) throw new Error('Please log in again.');
   try { localStorage.setItem(TESTKEY, JSON.stringify({ a: own.access_token, r: own.refresh_token })); } catch (e) { throw new Error('This browser cannot keep your login aside. Try in the app.'); }
@@ -189,6 +248,7 @@ ACT.testEnter = (btn) => busy(btn, async () => {
   toast(kind === 'printer' ? 'You are now seeing what a printer sees.' : 'You are now seeing what an employee sees.');
 });
 ACT.testBack = (btn) => busy(btn, async () => {
+  if (upHold()) return;
   let own = null; try { own = JSON.parse(localStorage.getItem(TESTKEY) || 'null'); } catch (e) { }
   try { localStorage.removeItem(TESTKEY); } catch (e) { }
   if (own) { const { error } = await sb.auth.setSession({ access_token: own.a, refresh_token: own.r }); if (!error) { S.me = null; location.hash = '#/more'; await enter(); return; } }
@@ -231,12 +291,12 @@ async function enter() {
     try { S.bosses = await rpc('list_bosses'); } catch (e) { S.bosses = []; }
     S.pseries = []; if (S.me.can_series) { try { S.pseries = await rpc('series_names'); } catch (e) { } }   // only where the owner lets this printer suggest a series
   } else await loadLookups();
-  $('#app').innerHTML = `${S.me.is_test ? `<div id="testbar"><span>Trying the ${S.me.role === 'printer' ? "printer's" : "employee's"} view</span><button data-act="testBack">Back to my login</button></div>` : ''}<header class="top" id="top"></header><main id="view"></main><nav class="tabs" id="tabs"></nav><button class="fab" id="fab" data-act="add" hidden aria-label="Add design">+</button>`;
+  $('#app').innerHTML = `${S.me.is_test ? `<div id="testbar"><span>Trying the ${S.me.role === 'printer' ? "printer's" : "employee's"} view</span><button data-act="testBack">Back to my login</button></div>` : ''}<header class="top" id="top"></header><div id="upbar" hidden></div><main id="view"></main><nav class="tabs" id="tabs"></nav><button class="fab" id="fab" data-act="add" hidden aria-label="Add design">+</button>`;
   const shared = S.pendingShare; if (shared && !canAdd()) S.pendingShare = null;
   const want = (shared && canAdd()) ? '#/add' : (shared && canMarket() ? '#/market' : (pushRoute || ((!location.hash || location.hash === '#/') ? home() : location.hash))); pushRoute = null;
   if (location.hash !== want) location.hash = want; else await route();
   if (shared && !canAdd() && canMarket()) setTimeout(() => sharedToMarket(shared), 400);
-  pushStart();
+  upDraw(); pushStart();
 }
 async function loadLookups() {
   const [s, p, b, g] = await Promise.all([rpc('list_series'), rpc('list_printers'), rpc('list_bosses'), rpc('get_settings')]); S.series = s; S.printers = p; S.bosses = b; S.settings = g || {};
@@ -245,6 +305,8 @@ async function refreshMe() {
   try { S.me = await rpc('me'); drawTabs(); drawBell(); } catch (e) { }
 }
 async function logout(silent) {
+  if (!silent && upHold()) return;
+  upDropAll();   // what is not sent yet cannot be sent under another login
   try { localStorage.removeItem(TESTKEY); } catch (e) { }
   if (!silent) await pushStop();
   S.me = null; try { await sb.auth.signOut(); } catch (e) { }
@@ -255,9 +317,11 @@ ACT.logout = () => logout();
 
 // ------------------------------------------------------------------ navigation
 const home = () => (isPrinter() ? '#/mine' : '#/library');
+// which build the server is on: screens that need a newer server stay out of the way until it is there
+const SRV = () => (S.me && S.me.server) || 0;
 function tabsFor() {
   const r = role();
-  if (r === 'printer') return [['mine', 'My designs', 'library'], ['requests', 'Requests', 'requests'], ['pseries', 'Series', 'series']];
+  if (r === 'printer') return [['mine', 'My designs', 'library'], ['requests', 'Requests', 'requests'], ['pseries', 'Series', 'series']].concat(SRV() >= 18 ? [['dispatch', 'Dispatch', 'dispatch']] : []);
   const t = [['library', 'Library', 'library']];
   if (isMgr()) t.push(['approvals', 'Approvals', 'approvals'], ['market', 'Market photos', 'market']);
   if (r === 'employee') t.push(['todo', 'To-Do', 'todo'], ['market', 'Market photos', 'market'], ['printers', 'Printers', 'printers']);
@@ -283,7 +347,7 @@ function setTop(title, back) {
 }
 ACT.back = () => { if (history.length > 1) history.back(); else location.hash = home(); };
 ACT.alerts = () => { location.hash = '#/alerts'; };
-ACT.add = () => { if (current === 'market') return pickPhotos(marketSheet); S.addRequest = null; S.addSeries = current === 'library' && PAGES.library.st ? PAGES.library.st.series : null; location.hash = '#/add'; };
+ACT.add = () => { if (current === 'market') return pickPhotos(marketSheet); if (current === 'dispatch') return ACT.dispSheet(); S.addRequest = null; S.addSeries = current === 'library' && PAGES.library.st ? PAGES.library.st.series : null; location.hash = '#/add'; };
 let routeNo = 0;
 async function route() {
   if (!S.me || !$('#view')) return;
@@ -296,12 +360,15 @@ async function route() {
   if (typeof MQ !== 'undefined' && !['mphoto', 'market', 'gallery', 'trips'].includes(name)) MQ = null;
   current = name; const no = ++routeNo; const view = $('#view');
   const isTab = tabsFor().some((t) => t[0] === name) || menuItems().some((t) => t[0] === name);   // every page of the bottom bar and the side menu
-  $('#tabs').hidden = !isTab; $('#fab').hidden = !((canAdd() && ['library', 'mine'].includes(name)) || (name === 'market' && canMarket()));
+  $('#tabs').hidden = !isTab; $('#fab').hidden = !((canAdd() && ['library', 'mine'].includes(name)) || (name === 'market' && canMarket()) || (name === 'dispatch' && isPrinter() && SRV() >= 18));
   if (NEWBUILD && isTab) { applyBuild(); }
   drawTabs(); view.innerHTML = '<div class="spin"></div>'; window.scrollTo(0, 0);
   try { await page(view, parts.slice(1), () => no === routeNo); } catch (e) { if (no === routeNo) view.innerHTML = `<div class="empty"><b>Could not load</b>${esc(friendly(e))}<br><br><button class="btn" data-act="reload">Try again</button></div>`; }
 }
 ACT.reload = () => route();
+ACT.upRetry = () => { const j = UP.jobs.find((x) => x.state === 'stopped'); if (j) { j.state = 'queued'; j.tries = 0; upDraw(); upNext(); } };
+ACT.upStopAsk = () => sheet('<h2>Stop this upload?</h2><p class="mute">What is already saved stays. The photos that are not sent yet are dropped, and you would have to add them again.</p><button class="btn red full" data-act="upStop">Stop the upload</button><button class="btn line full" style="margin-top:8px" data-act="closeSheet">Keep it going</button>');
+ACT.upStop = () => { const j = UP.jobs.find((x) => x.state === 'stopped') || UP.jobs.find((x) => x.state === 'wait'); closeSheet(); if (!j) return; UP.jobs.splice(UP.jobs.indexOf(j), 1); if (j.release) j.release(); j.reject(upGone()); upDraw(); toast('Upload stopped.'); upNext(); };
 
 // ------------------------------------------------------------------ design lists
 function tile(d, o) {

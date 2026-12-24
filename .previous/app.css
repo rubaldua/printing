@@ -315,3 +315,34 @@ label.check input { flex: none; }
 .newser { background: #f3f5f8; border-radius: 12px; padding: 10px; margin: 0 0 12px; } #sheet .box > .newser { background: none; padding: 0; }
 .acts.col { display: flex; flex-direction: column; gap: 6px; grid-template-columns: none; } .acts.col .btn { padding: 7px 12px; font-size: 13px; }
 dd .refrow { display: flex; align-items: center; gap: 10px; }
+
+/* 1.7: the upload bar under the top bar, and the Came back mark */
+#upbar { position: sticky; top: 54px; z-index: 19; background: #1b2430; color: #fff; font-size: 13.5px; }
+#testbar ~ #upbar { top: 92px; }
+#upbar .r { display: flex; align-items: center; gap: 9px; padding: 8px 10px 8px 14px; min-height: 22px; }
+#upbar .t { flex: 1; min-width: 0; } #upbar .m { opacity: .7; }
+#upbar .sp { flex: none; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%; animation: sp .8s linear infinite; }
+#upbar button { flex: none; border: 0; border-radius: 999px; background: #fff; color: #1b2430; font-size: 12.5px; font-weight: 650; padding: 6px 12px; }
+#upbar button.x { background: rgba(255,255,255,.16); color: #fff; width: 30px; height: 30px; padding: 0; }
+#upbar .l { height: 3px; background: rgba(255,255,255,.18); } #upbar .l i { display: block; height: 3px; background: #53bdeb; transition: width .3s; }
+#upbar.wait { background: #8a5a00; } #upbar.stopped { background: var(--red); } #upbar.stopped .l i, #upbar.wait .l i { background: #fff; }
+.mk.back { background: #c2410c; font-size: 10.5px; }
+
+/* 1.8: dispatch, supervisors, a new printing company in a list */
+.pill.hot { background: var(--red); color: #fff; border-color: var(--red); }
+.flab { font-size: 13px; color: var(--mute, #667085); margin: 12px 0 6px; }
+.sups { display: flex; flex-wrap: wrap; gap: 8px; }
+.sup { border: 1.5px solid var(--line, #d0d5dd); background: #fff; color: inherit; border-radius: 999px; padding: 9px 16px; font-size: 14.5px; font-weight: 600; }
+.sup.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+.sup.on::before { content: '\2713  '; }
+.dq { width: 100%; box-sizing: border-box; margin-bottom: 10px; padding: 11px 12px; border: 1px solid var(--line, #d0d5dd); border-radius: 10px; font-size: 15px; background: #fff; }
+.dcard { background: #fff; border: 1px solid var(--line, #e4e7ec); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+.dcard .lot { font-size: 18px; font-weight: 700; }
+.dph, .dslots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+.dp, .dslot { position: relative; aspect-ratio: 3 / 4; border-radius: 10px; overflow: hidden; border: 1px solid var(--line, #e4e7ec); background: #f2f4f7; padding: 0; display: block; color: inherit; font: inherit; }
+.dp img, .dslot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dp span, .dslot span { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 6px; font-size: 11.5px; font-weight: 600; text-align: center; background: rgba(0,0,0,.55); color: #fff; }
+.dp.none, button.dslot { display: flex; flex-direction: column; align-items: center; justify-content: center; border-style: dashed; }
+.dp.none span, button.dslot span { position: static; background: none; color: var(--mute, #667085); font-weight: 500; }
+button.dslot b { font-size: 30px; font-weight: 400; line-height: 1; color: var(--navy); }
+.dslot .x { position: absolute; top: 5px; right: 5px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 13px; padding: 0; }

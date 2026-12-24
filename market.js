@@ -138,6 +138,16 @@ function marketSheet(shots) {
 // Each photo is saved as soon as it is up, so what was sent is kept whatever happens, and the rest carries on by itself.
 ACT.marketSave = (btn) => busy(btn, async () => {
   const items = MSHOTS, n = items.length, left = () => items.filter((p) => !p.saved); if (!n) return;
+  if (NUPOK()) {
+    const j = nJob(`${left().length} market ${left().length === 1 ? 'photo' : 'photos'}`, 'market');
+    left().forEach((p) => { const ph = nShot(j, p); nRpc(j, 'market_add', { p_trip: null, p_trip_name: null, p_photos: [ph] }); });
+    let took = false; try { took = await nSend(btn, j, () => { }); } finally { if (document.contains(btn)) btn.textContent = 'Save market photos'; }
+    if (took) {
+      items.forEach((p) => URL.revokeObjectURL(p.url)); const here = document.contains(btn); if (MSHOTS === items) MSHOTS = [];
+      toast(HANDED); if (here) { closeSheet(); await settle(); MK.state = 'new'; if (current !== 'market') location.hash = '#/market'; }
+      return;
+    }
+  }
   try {
     await upRun(btn, n, async (job) => {
       for (const p of left()) {
@@ -477,6 +487,12 @@ ACT.dispSend = (btn) => busy(btn, async () => {
   const st = DSH, lot = (($('#ds_lot') || {}).value || '').trim(); if (!lot) throw new Error('Enter the lot number.');
   const items = [1, 2, 3].filter((c) => st[c]).map((c) => ({ c, p: st[c] })), total = items.length; if (!total) throw new Error('Add at least one photo.');
   const id = st.id = st.id || uuid(); st.busy = true;
+  if (NUPOK()) {
+    const j = nJob(`Lot ${lot}`, 'dispatch'), photos = items.map((x) => { const ph = nShot(j, x.p); return { color: x.c, path: ph.path, thumb_path: ph.thumb_path }; });
+    nRpc(j, 'dispatch_add', { p_id: id, p_lot: lot, p_photos: photos });
+    let took = false; try { took = await nSend(btn, j, () => { st.busy = false; }); } finally { if (document.contains(btn)) btn.textContent = 'Send'; if (!took) st.busy = true; }
+    if (took) { st.busy = false; items.forEach((x) => URL.revokeObjectURL(x.p.url)); if (DSH === st) DSH = null; const here = document.contains(btn); toast(HANDED); if (here) { closeSheet(); await settle(); } return; }
+  }
   try {
     await upRun(btn, total, async (job) => {
       const photos = [];

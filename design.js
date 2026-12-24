@@ -790,6 +790,12 @@ async function uploadShot(p) {
   }
   return { area: p.area, path: p.up.base + '.jpg', thumb_path: p.up.base + '_t.jpg' };
 }
+// the two files of one photo in a job the phone finishes by itself (see nSend in app.js)
+function nShot(j, p) {
+  p.up = p.up || { base: `${S.me.id}/${uuid()}`, n: 0 }; const b = p.up.base;
+  nFile(j, b + '.jpg', 'image/jpeg', () => renderShot(p, 1600, 0.82)); nFile(j, b + '_t.jpg', 'image/jpeg', () => renderShot(p, 480, 0.72));
+  return { path: b + '.jpg', thumb_path: b + '_t.jpg' };
+}
 // the photos of an upload that is under way stay usable until it ends, also when the page they were picked on is left
 function holdShots(items) { items.forEach((p) => { p.job = true; }); return () => items.forEach((p) => { p.job = false; if (!A.photos.includes(p)) URL.revokeObjectURL(p.url); }); }
 function doneShots(items) { items.forEach((p) => { p.job = false; URL.revokeObjectURL(p.url); }); A.photos = A.photos.filter((p) => !items.includes(p)); }
@@ -834,10 +840,17 @@ ACT.submitDesign = (btn) => busy(btn, async () => {
     : { p_printer: val('a_printer') || null, p_series: val('a_series') || null, p_rates: rates, p_note: val('a_note') || null, p_selected_boss: faceVal('a_boss'),
       p_received_on: val('a_date') || localDate(), p_tags: val('a_tags').split(',').map((t) => t.trim()).filter(Boolean), p_approve: approve, p_request: isPrinter() && S.addRequest ? S.addRequest.id : null };
   const items = [...A.photos], total = items.length, release = holdShots(items), mine = () => current === 'add' && document.contains(btn);
+  // handed to the phone: the photos are with the app now, and the save happens when they are up
+  const handed = (to) => { const here = mine(); doneShots(items); toast(HANDED); if (here) { resetAdd('design'); history.replaceState(null, '', to); route(); } refreshMe(); };
   try {
     if (!d && A.mode === 'batch') {
       // one design per photo, all in one batch. Each design is saved as soon as its photo is up, so whatever happens, what was sent is kept and the rest carries on.
       const batch = A.batch = A.batch || uuid(), left = () => items.filter((p) => !p.saved);
+      if (NUPOK()) {
+        const j = nJob(`${left().length} designs`, 'design'), cpath = nClip(j, clip);
+        left().forEach((p) => { p.did = p.did || uuid(); const ph = nShot(j, p); nRpc(j, 'submit_design', Object.assign({ p_id: p.did, p_photos: [{ area: 'front', path: ph.path, thumb_path: ph.thumb_path }], p_batch: batch }, args), { okIf: 'already saved' }); nVoice(j, clip, cpath, p.did); });
+        if (await nSend(btn, j, release)) { handed(home()); return; }
+      }
       await upRun(btn, total, async (job) => {
         for (const p of left()) {
           const k = total - left().length; job.tick(k, `Saving design ${k + 1} of ${total}...`);
@@ -855,6 +868,14 @@ ACT.submitDesign = (btn) => busy(btn, async () => {
       refreshMe(); return;
     }
     const id = d ? d.id : uuid(); let saved = false;
+    if (NUPOK()) {
+      const j = nJob(d ? `New version of ${d.code}` : '1 design', d ? 'version' : 'design', { design: id }), cpath = nClip(j, clip);
+      const photos = items.map((p) => { const ph = nShot(j, p); return { area: p.area, path: ph.path, thumb_path: ph.thumb_path }; });
+      if (d) nRpc(j, 'submit_version', Object.assign({ p_photos: photos }, args), { once: true });
+      else nRpc(j, 'submit_design', Object.assign({ p_id: id, p_photos: photos, p_batch: null }, args), { okIf: 'already saved' });
+      nVoice(j, clip, cpath, id);
+      if (await nSend(btn, j, release)) { if (mine()) S.addRequest = null; handed(d ? '#/design/' + d.id : home()); return; }
+    }
     await upRun(btn, total, async (job) => {
       const photos = [];
       for (let i = 0; i < total; i++) { job.tick(i, `Uploading photo ${i + 1} of ${total}...`); const ph = await uploadShot(items[i]); photos.push({ area: items[i].area, path: ph.path, thumb_path: ph.thumb_path }); }
@@ -882,6 +903,12 @@ ACT.submitColor = (btn) => busy(btn, async () => {
   const items = [...A.photos], total = items.length, release = holdShots(items), mine = () => current === 'color' && document.contains(btn);
   try {
     let r = null, voiceOk = true;
+    if (NUPOK()) {
+      const j = nJob(`New colour of ${d.code}`, 'color', { design: d.id }), cpath = nClip(j, clip);
+      const photos = items.map((p) => { const ph = nShot(j, p); return { area: p.area, path: ph.path, thumb_path: ph.thumb_path }; });
+      nRpc(j, 'submit_color', { p_design: d.id, p_color: col ? col.id : null, p_note: note, p_photos: photos, p_approve: approve }, { once: true, keep: true }); nVoice(j, clip, cpath, d.id);
+      if (await nSend(btn, j, release)) { const here = mine(); doneShots(items); toast(HANDED); if (here) { resetAdd('design'); history.replaceState(null, '', '#/design/' + d.id); route(); } refreshMe(); return; }
+    }
     await upRun(btn, total, async (job) => {
       const photos = [];
       for (let i = 0; i < total; i++) { job.tick(i, `Uploading photo ${i + 1} of ${total}...`); const ph = await uploadShot(items[i]); photos.push({ area: items[i].area, path: ph.path, thumb_path: ph.thumb_path }); }

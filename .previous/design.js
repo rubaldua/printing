@@ -16,7 +16,7 @@ let NEWSER = null;
 document.addEventListener('focusin', (e) => { const t = e.target; if (t && t.tagName === 'SELECT' && t.value !== '__new') t.dataset.prev = t.value; });
 document.addEventListener('change', (e) => {
   const sel = e.target; if (!sel || sel.tagName !== 'SELECT') return;
-  if (sel.value !== '__new') { sel.dataset.prev = sel.value; return; }
+  if (sel.value !== '__new') { if (sel.value !== '__newp') sel.dataset.prev = sel.value; return; }
   const prev = sel.dataset.prev != null ? sel.dataset.prev : ((sel.querySelector('option[selected]') || {}).value || '');   // what was chosen before
   const fields = `<label class="f">Series name<input class="ns_name" placeholder="for example 300 series" maxlength="40"></label><label class="f">Rate limit per piece <span class="small mute">(optional)</span><input class="ns_rate" inputmode="decimal" placeholder="for example 12"></label>`;
   if (sel.closest('#sheet')) {
@@ -41,6 +41,38 @@ ACT.newSeriesSave = (btn) => busy(btn, async () => {
   NEWSER = null; if (n.box) n.box.remove(); else closeSheet();
   if (document.contains(n.sel)) { n.sel.insertBefore(new Option(seriesLabel(s), s.id, true, true), n.sel.querySelector('option[value="__new"]')); n.sel.value = s.id; n.sel.dataset.prev = s.id; n.sel.dispatchEvent(new Event('change', { bubbles: true })); }
   toast('Series added: ' + s.name);
+});
+// "+ New printing company" at the end of a printer list, the same way: whoever is choosing a printer can add one there.
+const canNewPrinter = () => ['owner', 'boss', 'employee'].includes(role()) && !(S.me && S.me.is_test);
+function printerOptions(blank, sel) { return opt('', blank, !sel) + S.printers.filter((p) => p.active).map((p) => opt(p.id, p.name, p.id === sel)).join('') + (canNewPrinter() ? opt('__newp', '+ New printing company') : ''); }
+async function newPrinter(name) {
+  name = String(name || '').trim(); if (!name) throw new Error('Enter the name of the printing company.');
+  const r = await rpc('save_printer', { p_id: null, p_name: name, p_contact: null, p_phone: null, p_notes: null, p_active: true, p_code: null });
+  S.printers = await rpc('list_printers'); return S.printers.find((x) => x.id === r.id);
+}
+let NEWPR = null;
+document.addEventListener('change', (e) => {
+  const sel = e.target; if (!sel || sel.tagName !== 'SELECT' || sel.value !== '__newp') return;
+  const prev = sel.dataset.prev != null ? sel.dataset.prev : ((sel.querySelector('option[selected]') || {}).value || '');
+  const fields = '<label class="f">Name of the printing company<input class="np_name" placeholder="for example Sharma Printers" maxlength="60"></label>';
+  if (sel.closest('#sheet')) {
+    if (NEWPR) return; const box = document.createElement('div'); box.className = 'newser';
+    box.innerHTML = `${fields}<div class="row"><button type="button" class="btn small grow" data-act="newPrinterSave">Add printing company</button><button type="button" class="btn small line" data-act="newPrinterCancel">Cancel</button></div>`;
+    (sel.closest('label') || sel).insertAdjacentElement('afterend', box); NEWPR = { sel, prev, box };
+  } else {
+    NEWPR = { sel, prev, box: null };
+    const keep = NEWPR; sheet(`<h2>New printing company</h2><div class="newser">${fields}<button class="btn full" data-act="newPrinterSave">Add printing company</button></div><p class="small mute">The short code is made from the name. Contact, phone and login are added later under Printers.</p>`); NEWPR = keep;
+  }
+  const n = $('.newser .np_name'); if (n) n.focus();
+});
+function newPrinterReset() { const n = NEWPR; if (!n) return; NEWPR = null; if (n.box) n.box.remove(); if (n.sel && document.contains(n.sel) && n.sel.value === '__newp') n.sel.value = n.prev; }
+ACT.newPrinterCancel = () => newPrinterReset();
+ACT.newPrinterSave = (btn) => busy(btn, async () => {
+  const n = NEWPR, box = btn.closest('.newser'); if (!n || !box) return;
+  const p = await newPrinter($('.np_name', box).value);
+  NEWPR = null; if (n.box) n.box.remove(); else closeSheet();
+  if (n.sel && document.contains(n.sel)) { n.sel.insertBefore(new Option(p.name, p.id, true, true), n.sel.querySelector('option[value="__newp"]')); n.sel.value = p.id; n.sel.dataset.prev = p.id; n.sel.dispatchEvent(new Event('change', { bubbles: true })); }
+  toast('Printing company added: ' + p.name);
 });
 function overLimit(seriesId, rate) { const s = S.series.find((x) => x.id === seriesId); return s && s.rate_limit != null && +rate > +s.rate_limit ? s : null; }
 function parts(v) {
@@ -318,12 +350,12 @@ ACT.editGo = (btn) => busy(btn, async () => {
   await rpc('update_design', { p_id: D.id, p_series: val('e_series') || null, p_printer: val('e_printer') || null, p_selected_boss: faceVal('e_boss'), p_received_on: val('e_date') || null, p_tags: val('e_tags').split(',').map((t) => t.trim()).filter(Boolean) });
   closeSheet(); toast('Saved'); await loadLookups(); await reloadDesign();
 });
-ACT.deleteSheet = () => sheet(`<h2>Delete ${esc(D.code)}?</h2><p class="mute">The design, its photos, colours, history and voice notes are removed for everyone. This cannot be undone.${(D.family || []).length ? ' Its copies in other series stay.' : ''}</p><button class="btn red full" data-act="deleteGo">Delete</button><button class="btn line full" style="margin-top:8px" data-act="closeSheet">Keep it</button>`);
+ACT.deleteSheet = () => sheet(`<h2>Delete ${esc(D.code)}?</h2><p class="mute">The design, its photos, colours, history and voice notes are removed for everyone. This cannot be undone.${(D.family || []).length ? ' Its copies in other series stay.' : ''}${D.ref ? ' It was made from a market photo: the request to this printer is removed too, and the photo goes back to New in Market photos, unless another printer still has it.' : ''}</p><button class="btn red full" data-act="deleteGo">Delete</button><button class="btn line full" style="margin-top:8px" data-act="closeSheet">Keep it</button>`);
 ACT.closeSheet = () => closeSheet();
 ACT.deleteGo = (btn) => busy(btn, async () => {
   const r = await rpc('delete_design', { p_id: D.id });
   if (r.paths && r.paths.length) sb.storage.from('media').remove(r.paths).catch(() => { });
-  closeSheet(); toast('Deleted'); await loadLookups();
+  closeSheet(); toast(r.came_back ? 'Deleted. The market photo is back under New.' : 'Deleted'); await loadLookups();
   setTimeout(() => { location.hash = home(); refreshMe(); }, 50);
 });
 
@@ -627,7 +659,8 @@ ACT.barSend = (btn) => busy(btn, async () => {
 
 // ------------------------------------------------------------------ add a design / several designs / replace / upload again / colour
 const A = { photos: [], design: null, mode: 'one', kind: 'design', color: null, asked: false, batch: null };
-function resetAdd(kind) { barReset('add'); A.photos.forEach((p) => URL.revokeObjectURL(p.url)); A.photos = []; A.design = null; A.mode = 'one'; A.kind = kind; A.color = null; A.asked = false; A.batch = null; }
+function resetAdd(kind) { barReset('add'); A.photos.forEach((p) => { if (!p.job) URL.revokeObjectURL(p.url); }); A.photos = [];   // photos of an upload that is still going are let go when it ends
+  A.design = null; A.mode = 'one'; A.kind = kind; A.color = null; A.asked = false; A.batch = null; }
 const photoCard = (hint) => `<div class="card"><h3>Photos</h3><div class="shots" id="shots"></div><input type="file" id="pick" accept="image/*" multiple hidden><div id="mode"></div><div class="small mute">${hint}</div></div>`;
 PAGES.add = async (view, args, alive) => {
   if (!canAdd()) { location.hash = home(); return; }
@@ -645,7 +678,7 @@ PAGES.add = async (view, args, alive) => {
     ${d ? `<div class="banner info">${repl ? '<b>Replacement</b>After approval the new photos take the place of the current ones. The old version stays in History.' : `<b>Corrected upload</b>${esc((d.versions.find((v) => v.status === 'sent_back') || d.versions[0]).review_note || '')}`}</div>` : ''}
     ${photoCard('Pick the photos from WhatsApp or the gallery. Use the crop button to cut out the background.')}
     <div class="card">
-      ${staff && !d ? `<label class="f">Printing company<select id="a_printer">${opt('', 'Choose printing company', true)}${S.printers.filter((p) => p.active).map((p) => opt(p.id, p.name)).join('')}</select></label>
+      ${staff && !d ? `<label class="f">Printing company<select id="a_printer">${printerOptions('Choose printing company')}</select></label>
       <label class="f">Series<select id="a_series">${seriesOptions(preset, 'Decide later (series pending)')}</select></label><div id="a_exc"></div>
       <div class="small mute" style="margin-bottom:6px">Selected by</div>${facePicker('a_boss', 'me', 'No one')}<div style="height:12px"></div>` : ''}
       ${!staff && !d && (S.pseries || []).length ? `<label class="f">Series <span class="small mute">(optional)</span><select id="a_series">${opt('', 'Not sure, Dua Garments will decide', true)}${S.pseries.map((x) => opt(x.id, x.name)).join('')}</select></label>` : ''}
@@ -736,7 +769,7 @@ function drawShots() {
   const ap = $('#a_approve'); if (ap) ap.onchange = () => { if (go) go.textContent = goLabel(); };
 }
 ACT.pickShots = () => $('#pick').click();
-ACT.dropShot = (el) => { const p = A.photos.find((x) => x.id === el.dataset.id); if (p) URL.revokeObjectURL(p.url); A.photos = A.photos.filter((x) => x.id !== el.dataset.id); drawShots(); };
+ACT.dropShot = (el) => { const p = A.photos.find((x) => x.id === el.dataset.id); if (p && p.job) return toast('This photo is being sent.', true); if (p) URL.revokeObjectURL(p.url); A.photos = A.photos.filter((x) => x.id !== el.dataset.id); drawShots(); };
 function renderShot(p, max, q) {
   const W = p.im.naturalWidth, H = p.im.naturalHeight, c = p.crop || { x: 0, y: 0, w: 1, h: 1 };
   const sx = c.x * W, sy = c.y * H, sw = c.w * W, sh = c.h * H, k = Math.min(1, max / Math.max(sw, sh));
@@ -744,13 +777,26 @@ function renderShot(p, max, q) {
   const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(p.im, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
   return new Promise((ok, no) => cv.toBlob((b) => (b ? ok(b) : no(new Error('Could not prepare the photo.'))), 'image/jpeg', q));
 }
+// One photo goes up as two files (full size and small). What already went up is remembered on the photo, so a second
+// try after a dropped connection carries on instead of starting over.
 async function uploadShot(p) {
-  const base = `${S.me.id}/${uuid()}`, full = await renderShot(p, 1600, 0.82), th = await renderShot(p, 480, 0.72);
-  for (const [name, blob] of [[base + '.jpg', full], [base + '_t.jpg', th]]) { const up = await sb.storage.from('media').upload(name, blob, { contentType: 'image/jpeg' }); if (up.error) throw new Error('Photo upload failed. ' + friendly(up.error)); }
-  return { area: p.area, path: base + '.jpg', thumb_path: base + '_t.jpg' };
+  p.up = p.up || { base: `${S.me.id}/${uuid()}`, n: 0 };
+  const parts = [[p.up.base + '.jpg', 1600, 0.82], [p.up.base + '_t.jpg', 480, 0.72]];
+  for (let i = p.up.n; i < parts.length; i++) {
+    const blob = await renderShot(p, parts[i][1], parts[i][2]);
+    const up = await within(UP.limit.file, sb.storage.from('media').upload(parts[i][0], blob, { contentType: 'image/jpeg' }));
+    if (up.error && !/already exists|duplicate/i.test(up.error.message || '')) throw new Error('Photo upload failed. ' + friendly(up.error));   // "already exists": it did arrive the first time
+    p.up.n = i + 1;
+  }
+  return { area: p.area, path: p.up.base + '.jpg', thumb_path: p.up.base + '_t.jpg' };
 }
+// the photos of an upload that is under way stay usable until it ends, also when the page they were picked on is left
+function holdShots(items) { items.forEach((p) => { p.job = true; }); return () => items.forEach((p) => { p.job = false; if (!A.photos.includes(p)) URL.revokeObjectURL(p.url); }); }
+function doneShots(items) { items.forEach((p) => { p.job = false; URL.revokeObjectURL(p.url); }); A.photos = A.photos.filter((p) => !items.includes(p)); }
+// a save that must not be sent twice: if the connection drops in the middle of it, stop and let the person look first
+async function once(fn) { try { return await fn(); } catch (e) { if (netErr(e)) { const x = new Error('The connection dropped while saving. Check whether it went through before sending again.'); x.stop = true; throw x; } throw e; } }
 ACT.cropShot = (el) => {
-  const p = A.photos.find((x) => x.id === el.dataset.id); if (!p) return;
+  const p = A.photos.find((x) => x.id === el.dataset.id); if (!p) return; if (p.job) return toast('This photo is being sent.', true);
   const o = document.createElement('div'); o.className = 'crop';
   o.innerHTML = `<div class="stage"><img src="${p.url}" alt="" draggable="false"><div class="box"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div></div><div class="bar"><button class="btn line" data-k="cancel">Cancel</button><button class="btn soft" data-k="reset">Whole photo</button><button class="btn" data-k="ok">Use this</button></div>`;
   document.body.appendChild(o);
@@ -767,7 +813,7 @@ ACT.cropShot = (el) => {
   o.onpointerup = o.onpointercancel = () => { drag = null; };
   o.onclick = async (e) => { const k = e.target.dataset && e.target.dataset.k; if (!k) return;
     if (k === 'reset') { c = { x: 0, y: 0, w: 1, h: 1 }; draw(); return; }
-    if (k === 'ok') { p.crop = (c.w > 0.995 && c.h > 0.995) ? null : c; p.prev = p.crop ? URL.createObjectURL(await renderShot(p, 480, 0.8)) : p.url; drawShots(); }
+    if (k === 'ok') { p.up = null; p.crop = (c.w > 0.995 && c.h > 0.995) ? null : c; p.prev = p.crop ? URL.createObjectURL(await renderShot(p, 480, 0.8)) : p.url; drawShots(); }
     o.remove(); };
   if (im.complete) lay(); else im.onload = lay; window.addEventListener('resize', lay, { once: true });
 };
@@ -783,49 +829,70 @@ ACT.submitDesign = (btn) => busy(btn, async () => {
   if (R.state !== 'idle') throw new Error('Finish the recording first.');
   const clip = barClip('add'); let voiceOk = true;
   const finish = (msg) => toast(voiceOk ? msg : msg + ' The voice note did not upload: record it again on the design.', !voiceOk);
-  const common = () => ({ p_printer: val('a_printer') || null, p_series: val('a_series') || null, p_rates: rates, p_note: val('a_note') || null, p_selected_boss: faceVal('a_boss'),
-    p_received_on: val('a_date') || localDate(), p_tags: val('a_tags').split(',').map((t) => t.trim()).filter(Boolean), p_approve: approve, p_request: !d && isPrinter() && S.addRequest ? S.addRequest.id : null });
+  // everything the save needs is read from the page now: the upload goes on even if this page is left
+  const args = d ? { p_design: d.id, p_rates: rates, p_note: val('a_note') || null, p_changes_boss: cboss }
+    : { p_printer: val('a_printer') || null, p_series: val('a_series') || null, p_rates: rates, p_note: val('a_note') || null, p_selected_boss: faceVal('a_boss'),
+      p_received_on: val('a_date') || localDate(), p_tags: val('a_tags').split(',').map((t) => t.trim()).filter(Boolean), p_approve: approve, p_request: isPrinter() && S.addRequest ? S.addRequest.id : null };
+  const items = [...A.photos], total = items.length, release = holdShots(items), mine = () => current === 'add' && document.contains(btn);
   try {
     if (!d && A.mode === 'batch') {
-      // one design per photo, all in one batch. A photo leaves the list once its design is saved, so a retry continues with the rest.
-      const total = A.photos.length, args = common(); A.batch = A.batch || uuid(); let done = 0;
-      for (const p of [...A.photos]) {
-        btn.textContent = `Saving design ${done + 1} of ${total}...`;
-        const ph = await uploadShot(p), id = uuid(); ph.area = 'front';
-        await rpc('submit_design', Object.assign({ p_id: id, p_photos: [ph], p_batch: A.batch }, args));
-        voiceOk = await attachVoice(clip, id) && voiceOk;
-        URL.revokeObjectURL(p.url); A.photos = A.photos.filter((x) => x !== p); done++; drawShots();
-      }
+      // one design per photo, all in one batch. Each design is saved as soon as its photo is up, so whatever happens, what was sent is kept and the rest carries on.
+      const batch = A.batch = A.batch || uuid(), left = () => items.filter((p) => !p.saved);
+      await upRun(btn, total, async (job) => {
+        for (const p of left()) {
+          const k = total - left().length; job.tick(k, `Saving design ${k + 1} of ${total}...`);
+          const ph = await uploadShot(p); p.did = p.did || uuid();
+          try { await within(UP.limit.save, rpc('submit_design', Object.assign({ p_id: p.did, p_photos: [{ area: 'front', path: ph.path, thumb_path: ph.thumb_path }], p_batch: batch }, args))); }
+          catch (e) { if (!/already saved/i.test(e.message)) throw e; }   // it did go through on the earlier try
+          voiceOk = await attachVoice(clip, p.did) && voiceOk;
+          p.saved = true; p.job = false; URL.revokeObjectURL(p.url); if (A.photos.includes(p)) { A.photos = A.photos.filter((x) => x !== p); drawShots(); }
+        }
+        job.tick(total);
+      }, release);
       finish(approve ? `${total} designs saved in the Library.` : `${total} designs sent for approval.`);
       if (!isPrinter()) loadLookups().catch(() => { });
-      resetAdd('design'); history.replaceState(null, '', isMgr() && !approve ? '#/approvals' : home()); route(); refreshMe(); return;
+      if (mine()) { resetAdd('design'); history.replaceState(null, '', isMgr() && !approve ? '#/approvals' : home()); route(); } else upLanded();
+      refreshMe(); return;
     }
-    const photos = [];
-    for (let i = 0; i < A.photos.length; i++) { btn.textContent = `Uploading photo ${i + 1} of ${A.photos.length}...`; photos.push(await uploadShot(A.photos[i])); }
-    btn.textContent = 'Saving...';
-    let id;
-    if (d) { await rpc('submit_version', { p_design: d.id, p_rates: rates, p_note: val('a_note') || null, p_photos: photos, p_changes_boss: cboss }); id = d.id; }
-    else { id = uuid(); await rpc('submit_design', Object.assign({ p_id: id, p_photos: photos, p_batch: null }, common())); }
-    voiceOk = await attachVoice(clip, id); S.addRequest = null;
-    resetAdd('design');
+    const id = d ? d.id : uuid(); let saved = false;
+    await upRun(btn, total, async (job) => {
+      const photos = [];
+      for (let i = 0; i < total; i++) { job.tick(i, `Uploading photo ${i + 1} of ${total}...`); const ph = await uploadShot(items[i]); photos.push({ area: items[i].area, path: ph.path, thumb_path: ph.thumb_path }); }
+      job.tick(total, 'Saving...');
+      if (!saved) {
+        if (d) await once(() => rpc('submit_version', Object.assign({ p_photos: photos }, args)));
+        else { try { await within(UP.limit.save, rpc('submit_design', Object.assign({ p_id: id, p_photos: photos, p_batch: null }, args))); } catch (e) { if (!/already saved/i.test(e.message)) throw e; } }
+        saved = true;
+      }
+      voiceOk = await attachVoice(clip, id);
+    }, release);
+    const here = mine(); if (here) S.addRequest = null;
+    doneShots(items);
     finish(approve ? 'Design saved in the Library.' : 'Sent for approval.');
     if (!isPrinter()) loadLookups().catch(() => { });
-    history.replaceState(null, '', '#/design/' + id); route(); refreshMe();
+    if (here) { resetAdd('design'); history.replaceState(null, '', '#/design/' + id); route(); } else upLanded();
+    refreshMe();
   } finally { if (document.contains(btn)) btn.textContent = goLabel(); }
 });
 ACT.submitColor = (btn) => busy(btn, async () => {
   const d = A.design; if (!A.photos.length) throw new Error('Add at least one photo.');
   const approve = !!($('#a_approve') && $('#a_approve').checked);
   if (R.state !== 'idle') throw new Error('Finish the recording first.');
-  const clip = barClip('add');
+  const clip = barClip('add'), col = A.color, note = val('a_note') || null;
+  const items = [...A.photos], total = items.length, release = holdShots(items), mine = () => current === 'color' && document.contains(btn);
   try {
-    const photos = [];
-    for (let i = 0; i < A.photos.length; i++) { btn.textContent = `Uploading photo ${i + 1} of ${A.photos.length}...`; photos.push(await uploadShot(A.photos[i])); }
-    btn.textContent = 'Saving...';
-    const r = await rpc('submit_color', { p_design: d.id, p_color: A.color ? A.color.id : null, p_note: val('a_note') || null, p_photos: photos, p_approve: approve });
+    let r = null, voiceOk = true;
+    await upRun(btn, total, async (job) => {
+      const photos = [];
+      for (let i = 0; i < total; i++) { job.tick(i, `Uploading photo ${i + 1} of ${total}...`); const ph = await uploadShot(items[i]); photos.push({ area: items[i].area, path: ph.path, thumb_path: ph.thumb_path }); }
+      job.tick(total, 'Saving...');
+      if (!r) r = await once(() => rpc('submit_color', { p_design: d.id, p_color: col ? col.id : null, p_note: note, p_photos: photos, p_approve: approve }));
+      voiceOk = await attachVoice(clip, d.id);
+    }, release);
     if (r.paths && r.paths.length) sb.storage.from('media').remove(r.paths).catch(() => { });
-    const voiceOk = await attachVoice(clip, d.id);
-    resetAdd('design'); toast((approve ? 'Colour saved.' : 'Colour sent for approval.') + (voiceOk ? '' : ' The voice note did not upload: record it again on the design.'), !voiceOk);
-    D = d; DV = r.id; history.replaceState(null, '', '#/design/' + d.id); route(); refreshMe();
+    const here = mine(); doneShots(items);
+    toast((approve ? 'Colour saved.' : 'Colour sent for approval.') + (voiceOk ? '' : ' The voice note did not upload: record it again on the design.'), !voiceOk);
+    if (here) { resetAdd('design'); D = d; DV = r.id; history.replaceState(null, '', '#/design/' + d.id); route(); } else upLanded();
+    refreshMe();
   } finally { if (document.contains(btn)) btn.textContent = goLabel(); }
 });
