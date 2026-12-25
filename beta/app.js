@@ -461,12 +461,12 @@ async function logout(silent) {
 ACT.logout = () => logout();
 
 // ------------------------------------------------------------------ navigation
-const home = () => (isPrinter() ? '#/mine' : '#/library');
+const home = () => (isPrinter() ? (SRV() >= 18 ? '#/dispatch' : '#/mine') : '#/library');
 // which build the server is on: screens that need a newer server stay out of the way until it is there
 const SRV = () => (S.me && S.me.server) || 0;
 function tabsFor() {
   const r = role();
-  if (r === 'printer') return [['mine', 'My designs', 'library'], ['requests', 'Requests', 'requests'], ['pseries', 'Series', 'series']].concat(SRV() >= 18 ? [['dispatch', 'Dispatch', 'dispatch']] : []);
+  if (r === 'printer') return (SRV() >= 18 ? [['dispatch', 'Dispatch', 'dispatch']] : []).concat([['requests', 'Requests', 'requests'], ['pseries', 'Series', 'series'], ['mine', 'My designs', 'library']]);   // a printer's day starts with the lots he sends back
   const t = [['library', 'Library', 'library']];
   if (isMgr()) t.push(['approvals', 'Approvals', 'approvals'], ['market', 'Market', 'market']);
   if (r === 'employee') t.push(['todo', 'To-Do', 'todo'], ['market', 'Market', 'market']);

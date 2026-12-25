@@ -153,7 +153,8 @@ function drawDesign(view) {
       ${d.ref ? `<div class="refrow"><button type="button" class="mini" data-act="viewRef">${img(d.ref.thumb)}</button><span>Market photo this sample was made from<br><span class="mute">${esc(d.ref.trip || '')}</span></span></div>` : ''}
       ${isMgr() ? `<label class="f" style="margin-top:10px">Series<select id="r_series">${seriesOptions(sel, 'Decide later (series pending)')}</select></label><div id="r_exc"></div>` : ''}
       ${isMgr() ? '<button class="btn green full" data-act="approve">Approve</button>' : ''}
-      <div class="row" style="margin-top:10px">${canRequest() ? '<button class="btn amber soft grow" data-act="sendBack">Send back</button>' : ''}${isMgr() ? '<button class="btn line grow" data-act="reject">Not selected</button>' : ''}</div></div>`;
+      <div class="row" style="margin-top:10px">${canRequest() ? '<button class="btn amber soft grow" data-act="sendBack">Send back</button>' : ''}${isMgr() ? '<button class="btn line grow" data-act="reject">Not selected</button>' : ''}</div>
+      ${isMgr() && !repl && !d.ref && SRV() >= 20 ? '<button class="btn line full" data-act="toDispatch" style="margin-top:10px">Move to Dispatch</button>' : ''}</div>`;
   }
 
   if (d.status === 'approved' && !d.series_id && !pend) {
@@ -276,6 +277,40 @@ async function afterDecision() {
   if (pv || pc) { D = d; DV = !pv && pc ? pc.id : (DV && d.colors.some((c) => c.id === DV) ? DV : null); if (current === 'design') drawDesign($('#view')); return; }
   qAdvance();
 }
+// Move to Dispatch (owner, boss): a printer sent a lot's colour photos for approval instead of entering them in Dispatch
+let MV = null;
+const mvDraw = () => { const el = $('#mv_ph'); if (el) { el.innerHTML = MV.photos.map((p, i) => `<div role="button" tabindex="0" class="dslot pick${p.color ? ' on' : ''}" data-act="mvPick" data-i="${i}">${img(p.thumb)}<span>${p.color ? 'Colour ' + p.color : 'Not used'}</span></div>`).join(''); hydrate(el); } };
+ACT.toDispatch = (btn) => busy(btn, async () => {
+  const o = await rpc('dispatch_move_options', { p_design: D.id });
+  const lot = (String(o.note || '').match(/^\s*(?:lot)?\s*(?:no\.?|number)?\s*[:#-]?\s*([A-Za-z]{0,3}[- ]?\d[\w\/ -]{0,15}?)\s*$/i) || [])[1] || '';
+  MV = { id: D.id, photos: o.photos.map((p, i) => ({ ...p, color: i < 3 ? i + 1 : 0 })) };
+  sheet(`<h2>Move to Dispatch</h2><p class="small mute">For a lot that was sent for approval by mistake. Type its lot number and check the colours.</p>
+    <label class="f">Lot number<input id="mv_lot" maxlength="20" autocomplete="off" autocapitalize="characters" placeholder="for example 245" value="${esc(lot)}"></label>
+    <div class="flab">Photos of the colour matchings <span class="small mute">(tap a photo to use it or take it out)</span></div><div class="dslots" id="mv_ph"></div>
+    <p class="small mute" style="margin-top:10px">It leaves Approvals and shows in Dispatch under ${esc(o.printer || 'the printer')}, on the day it was sent. The printer is told.</p>
+    <button class="btn full" data-act="mvGo">Move to Dispatch</button>`);
+  mvDraw();
+});
+ACT.mvPick = (el) => {
+  const p = MV.photos[+el.dataset.i]; if (!p) return;
+  if (p.color) p.color = 0;
+  else { const free = [1, 2, 3].find((c) => !MV.photos.some((x) => x.color === c)); if (!free) return toast('Three photos at most. Tap one to take it out first.', true); p.color = free; }
+  mvDraw();
+};
+ACT.mvGo = (btn) => busy(btn, async () => {
+  const lot = val('mv_lot'), used = MV.photos.filter((p) => p.color);
+  if (!lot) return toast('Enter the lot number.', true);
+  if (!used.length) return toast('Choose at least one photo.', true);
+  const r = await rpc('dispatch_move', { p_design: MV.id, p_lot: lot, p_photos: used.map((p) => ({ color: p.color, path: p.path })) });
+  if (r.paths && r.paths.length) sb.storage.from('media').remove(r.paths).catch(() => { });
+  closeSheet(); toast('Moved to Dispatch as Lot ' + r.lot + '.'); await loadLookups(); refreshMe();
+  const gone = [...new Set(used.map((p) => p.design_id))];
+  if (QUEUE) QUEUE.ids = QUEUE.ids.filter((id) => id === D.id || !gone.includes(id));   // the other designs of the batch that went into the lot
+  await settle();
+  if (!gone.includes(D.id)) return reloadDesign();
+  if (qOn(D.id)) return qAdvance();
+  history.replaceState(null, '', '#/approvals'); route();
+});
 let SW = null;
 document.addEventListener('touchstart', (e) => {
   SW = null; if (current !== 'design' || !D || !qOn(D.id) || e.touches.length !== 1) return;
