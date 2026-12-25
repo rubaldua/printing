@@ -16,7 +16,7 @@ function menuItems() {
 }
 ACT.drawer = () => {
   let d = $('#drawer'); if (!d) { d = document.createElement('div'); d.id = 'drawer'; document.body.appendChild(d); d.onclick = (e) => { if (e.target === d || e.target.closest('a')) closeDrawer(); }; }
-  d.innerHTML = `<nav><div class="who2"><b>${esc(S.me.name)}</b><span>${esc(S.me.printer || 'Dua Garments')}</span></div>${menuItems().map(([k, l, b, y]) => `<a href="#/${k}" class="${current === k ? 'on' : ''}">${l}${b ? `<span class="dot">${b}</span>` : ''}${y ? `<span class="dot amber">${y}</span>` : ''}</a>`).join('')}</nav>`;
+  d.innerHTML = `<nav><div class="who2"><span class="face"><i>${esc((S.me.name || '?').trim().charAt(0).toUpperCase())}</i></span><b>${esc(S.me.name)}</b><span>${esc(S.me.printer || 'Dua Garments')}</span></div>${menuItems().map(([k, l, b, y]) => `<a href="#/${k}" class="${current === k ? 'on' : ''}">${ICON[k === 'mine' && isPrinter() ? 'library' : MENU_ICON[k]] || ''}<span class="lb">${l}</span>${b ? `<span class="dot">${b}</span>` : ''}${y ? `<span class="dot amber">${y}</span>` : ''}</a>`).join('')}</nav>`;
   d.hidden = false; requestAnimationFrame(() => d.classList.add('open'));
 };
 function closeDrawer() { const d = $('#drawer'); if (!d || d.hidden) return; d.classList.remove('open'); setTimeout(() => { d.hidden = true; }, 180); }
@@ -66,11 +66,11 @@ PAGES.market = async (view, _a, alive) => {
   const back = MK.state === 'new' ? cameBack(r) : [], groups = byDay(r, back), to = briefTo(), C = [['new', 'New'], ['sonu', 'With ' + (to ? firstName(to.name) : 'employee')], ['printer', 'With printer'], ['sample', 'Sample waiting'], ['done', 'Done']];
   const n = MK.sel ? MK.sel.size : 0;
   view.innerHTML = (mgr ? `<div class="chips">${C.map(([k, l]) => `<button class="chip" data-s="${k}">${l} (${r.counts[k] || 0})</button>`).join('')}</div>` : '') +
-    (!mgr && !S.me.can_market ? '<p class="small mute" style="margin:0 0 10px">You see the photos you added that are still waiting for a decision. Tap + to add more.</p>' : '') +
+    (!mgr && !S.me.can_market ? '<p class="small mute" style="margin:0 0 10px">You see the photos you added that are still waiting for a decision. Tap "Add photos" to add more.</p>' : '') +
     (canTick() && (groups.length || back.length) ? `<div class="row" style="margin-bottom:10px"><span class="grow small mute">${MK.sel ? 'Tap the photos to tick them.' : 'Tap a photo to open it. Hold one to tick several.'}</span><button class="btn small soft" data-act="mSelect">${MK.sel ? 'Cancel' : 'Select several'}</button></div>` : '') +
     (back.length ? `<section class="day"><h3>Came back <span class="mute small">\u00B7 ${back.length} ${back.length === 1 ? 'photo' : 'photos'}, the design made from ${back.length === 1 ? 'it' : 'them'} was deleted</span></h3><div class="mgrid">${back.map((p) => mThumb(p, false)).join('')}</div></section>` : '') +
     (groups.length ? dayBlocks(groups, MK.state !== 'new') : back.length ? ''
-      : `<div class="empty"><b>${MK.state === 'new' ? 'No market photos waiting' : 'Nothing in this list'}</b>${MK.state === 'new' ? 'Share photos from your gallery to Printing and choose "Market photos", or tap +.' : ''}</div>`) +
+      : `<div class="empty"><b>${MK.state === 'new' ? 'No market photos waiting' : 'Nothing in this list'}</b>${MK.state === 'new' ? 'Share photos from your gallery to Printing and choose "Market photos", or tap "Add photos".' : ''}</div>`) +
     (MK.sel ? `<div class="selbar">${mgr ? `<button class="btn grow" data-act="mGiveSheet" ${n ? '' : 'disabled'}>Give to ${esc(to ? firstName(to.name) : 'employee')} (${n})</button><button class="btn line" data-act="mRejectSel" ${n ? '' : 'disabled'}>Reject (${n})</button>`
       : `<button class="btn grow" data-act="mForwardSheet" ${n ? '' : 'disabled'}>Send to printer (${n})</button>`}</div>` : '');
   if (mgr) chipRow(view, () => MK.state, (v) => { MK.state = v; route(); });
@@ -439,6 +439,9 @@ ACT.viewRef = () => { if (D && D.ref) openViewer([D.ref.path], 0); };
 // ------------------------------------------------------------------ dispatch: the lots a printer is sending, one design each, a photo for each colour matching
 const DP = { q: '', printer: '', items: [] };
 let DSH = null;   // the entry being filled in: { lot, id, 1: photo, 2: photo, 3: photo }
+let DSE = null;   // a sent lot whose photos are being changed: the same shape; a photo it already has is { keep: { path, thumb_path } }
+let DCUR = null;  // whichever of the two the open sheet is showing
+const dispTime = (d) => new Date(d).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 const dayBefore = (k) => { const d = new Date(k + 'T12:00:00'); d.setDate(d.getDate() - 1); return d.toLocaleDateString('en-CA'); };
 PAGES.dispatch = async (view, _a, alive) => {
   setTop('Dispatch'); const pr = isPrinter();
@@ -449,22 +452,25 @@ PAGES.dispatch = async (view, _a, alive) => {
     DP.items = r.items; const days = [];
     r.items.forEach((x) => { if (!days.length || days[days.length - 1].k !== x.sent_on) days.push({ k: x.sent_on, items: [] }); days[days.length - 1].items.push(x); });
     const dayName = (k) => (k === r.day ? 'Today' : k === dayBefore(r.day) ? 'Yesterday' : fdate(k));
-    const card = (x) => `<div class="dcard"><div class="row"><div class="grow"><div class="lot">Lot ${esc(x.lot)}</div><div class="small mute">${pr ? '' : esc(x.printer || '') + ' \u00B7 '}${new Date(x.created_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}${pr && x.can_delete ? ' \u00B7 can be deleted till ' + new Date(x.delete_until).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : ''}</div></div>
-      ${x.can_delete ? `<button class="btn small line" data-act="dispDelAsk" data-id="${x.id}" style="color:var(--red);border-color:var(--red)">Delete</button>` : ''}</div>
+    const canEdit = (x) => pr && x.can_edit && SRV() >= 19;   // the printer, for the same 2 hours in which he can delete
+    const card = (x) => `<div class="dcard"><div class="row"><div class="grow"><div class="lot">Lot ${esc(x.lot)}</div><div class="small mute">${pr ? '' : esc(x.printer || '') + ' \u00B7 '}${dispTime(x.created_at)}${x.edited_at ? ' \u00B7 edited ' + dispTime(x.edited_at) : ''}</div>${pr && x.can_delete ? `<div class="small mute">${canEdit(x) ? 'Can be changed or deleted till ' : 'Can be deleted till '}${dispTime(x.delete_until)}</div>` : ''}</div>
+      ${canEdit(x) ? `<button class="btn small soft" data-act="dispEdit" data-id="${x.id}">Edit</button>` : ''}${x.can_delete ? `<button class="btn small line" data-act="dispDelAsk" data-id="${x.id}" style="color:var(--red);border-color:var(--red)">Delete</button>` : ''}</div>
       <div class="dph">${[1, 2, 3].map((c) => { const p = x.photos.find((y) => y.color === c); return p ? `<button type="button" class="dp" data-act="dispView" data-id="${x.id}" data-c="${c}">${img(p.thumb)}<span>Colour ${c}</span></button>` : `<div class="dp none"><span>Colour ${c}<br>not sent</span></div>`; }).join('')}</div></div>`;
     if (!pr) { $('#dp_chips').innerHTML = r.printers.length > 1 ? `<div class="chips"><button class="chip" data-s="">All</button>${r.printers.map((p) => `<button class="chip" data-s="${p.id}">${esc(p.name)} (${p.n})</button>`).join('')}</div>` : ''; chipRow($('#dp_chips'), () => DP.printer, (v) => { DP.printer = v; load(); }); }
     $('#dp_list').innerHTML = days.length ? days.map((d) => `<section class="day"><h3>${dayName(d.k)} <span class="mute small">\u00B7 ${d.items.length} ${d.items.length === 1 ? 'lot' : 'lots'}</span></h3>${d.items.map(card).join('')}</section>`).join('')
-      : `<div class="empty"><b>${DP.q ? 'No lot with this number' : pr ? 'Nothing sent yet' : 'No dispatch yet'}</b>${DP.q ? 'Check the number.' : pr ? 'Tap + when you send a lot back: enter its lot number and add a photo of each colour matching.' : 'When a printer sends a lot, it shows here with its lot number and colour photos.'}</div>`;
+      : `<div class="empty"><b>${DP.q ? 'No lot with this number' : pr ? 'Nothing sent yet' : 'No dispatch yet'}</b>${DP.q ? 'Check the number.' : pr ? 'Tap "New dispatch" when you send a lot back: enter its lot number and add a photo of each colour matching.' : 'When a printer sends a lot, it shows here with its lot number and colour photos.'}</div>`;
     hydrate($('#dp_list'));
   };
   if (!pr) { const q = $('#dp_q'); q.value = DP.q; let t; q.oninput = () => { clearTimeout(t); t = setTimeout(() => { DP.q = q.value.trim(); load(); }, 350); }; }
   await load();
 };
 ACT.dispView = (el) => { const x = DP.items.find((y) => y.id === el.dataset.id); if (!x) return; openViewer(x.photos.map((p) => p.path), Math.max(0, x.photos.findIndex((p) => p.color === +el.dataset.c))); };
-const dispSlots = () => [1, 2, 3].map((c) => (DSH[c] ? `<div class="dslot has"><img src="${DSH[c].url}" alt=""><span>Colour ${c}</span><button type="button" class="x" data-act="dispDrop" data-c="${c}" aria-label="Remove">\u2715</button></div>`
+const dispSlots = () => [1, 2, 3].map((c) => (DCUR[c] ? `<div class="dslot has">${DCUR[c].keep ? img(DCUR[c].keep.thumb_path) : `<img src="${DCUR[c].url}" alt="">`}<span>Colour ${c}</span><button type="button" class="x" data-act="dispDrop" data-c="${c}" aria-label="Remove">\u2715</button></div>`
   : `<button type="button" class="dslot" data-act="dispPick" data-c="${c}"><b>+</b><span>Colour ${c}</span></button>`)).join('');
+const dispDraw = () => { const el = $('#ds_slots'); if (el) { el.innerHTML = dispSlots(); hydrate(el); } };
+const dispFree = (p) => { if (p && p.url && !p.keep) URL.revokeObjectURL(p.url); };
 ACT.dispSheet = () => {
-  DSH = DSH || { lot: '' };
+  DSH = DSH || { lot: '' }; DCUR = DSH;
   sheet(`<h2>New dispatch</h2><label class="f">Lot number<input id="ds_lot" maxlength="20" autocomplete="off" autocapitalize="characters" placeholder="for example 245" value="${esc(DSH.lot || '')}"></label>
     <div class="flab">Photos of the colour matchings <span class="small mute">(add the ones you are sending)</span></div><div class="dslots" id="ds_slots">${dispSlots()}</div>
     <p class="small mute" style="margin-top:10px">One lot is one design. A lot number can be entered only once. You can delete an entry for 2 hours after sending it.</p>
@@ -475,14 +481,53 @@ ACT.dispPick = (el) => {
   let inp = $('#dpick'); if (!inp) { inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.id = 'dpick'; inp.hidden = true; document.body.appendChild(inp); }
   const first = +el.dataset.c;
   inp.onchange = async () => {   // several photos picked together fill this colour and the empty ones after it
-    const shots = await filesToShots([...inp.files].slice(0, 3)); inp.value = ''; if (!DSH) return; if (!shots.length) return toast('Could not open this photo.', true);
-    const free = [first].concat([1, 2, 3].filter((c) => c !== first && !DSH[c] && c > first), [1, 2, 3].filter((c) => c !== first && !DSH[c] && c < first));
-    shots.forEach((p, i) => { if (free[i]) { if (DSH[free[i]]) URL.revokeObjectURL(DSH[free[i]].url); DSH[free[i]] = p; } else URL.revokeObjectURL(p.url); });
-    if ($('#ds_slots')) $('#ds_slots').innerHTML = dispSlots();
+    const st = DCUR, shots = await filesToShots([...inp.files].slice(0, 3)); inp.value = ''; if (!st || st !== DCUR) { shots.forEach(dispFree); return; } if (!shots.length) return toast('Could not open this photo.', true);
+    const free = [first].concat([1, 2, 3].filter((c) => c !== first && !st[c] && c > first), [1, 2, 3].filter((c) => c !== first && !st[c] && c < first));
+    shots.forEach((p, i) => { if (free[i]) { dispFree(st[free[i]]); st[free[i]] = p; } else dispFree(p); });
+    dispDraw();
   };
   inp.click();
 };
-ACT.dispDrop = (el) => { const c = +el.dataset.c; if (!DSH || !DSH[c]) return; if (DSH.busy) return toast('This photo is being sent.', true); URL.revokeObjectURL(DSH[c].url); DSH[c] = null; $('#ds_slots').innerHTML = dispSlots(); };
+ACT.dispDrop = (el) => { const c = +el.dataset.c, st = DCUR; if (!st || !st[c]) return; if (st.busy) return toast('This photo is being sent.', true); dispFree(st[c]); st[c] = null; dispDraw(); };
+// change the colour photos of a lot already sent: add a missing colour, replace or remove one (the printer, within the 2 hours)
+ACT.dispEdit = (el) => {
+  const x = DP.items.find((y) => y.id === el.dataset.id); if (!x) return;
+  if (!DSE || DSE.id !== x.id || !DSE.busy) { DSE = { id: x.id, lot: x.lot }; x.photos.forEach((p) => { DSE[p.color] = { keep: { path: p.path, thumb_path: p.thumb } }; }); }
+  DCUR = DSE;
+  sheet(`<h2>Lot ${esc(x.lot)}</h2><div class="flab">Photos of the colour matchings</div><div class="dslots" id="ds_slots">${dispSlots()}</div>
+    <p class="small mute" style="margin-top:10px">Add a missing colour, or remove a photo and add the right one. At least one photo stays. To change the lot number, delete the lot and enter it again.</p>
+    <button class="btn full" data-act="dispSave">Save</button>`);
+  hydrate($('#ds_slots'));
+};
+ACT.dispSave = (btn) => busy(btn, async () => {
+  const st = DSE; if (!st) return;
+  const items = [1, 2, 3].filter((c) => st[c]).map((c) => ({ c, p: st[c] })); if (!items.length) throw new Error('Keep at least one photo.');
+  const fresh = items.filter((x) => !x.p.keep), total = fresh.length, lot = st.lot;
+  const kept = (x) => ({ color: x.c, path: x.p.keep.path, thumb_path: x.p.keep.thumb_path });
+  const done = async (msg) => { fresh.forEach((x) => dispFree(x.p)); if (DSE === st) DSE = null; const here = document.contains(btn); toast(msg); if (here) { closeSheet(); await settle(); } };
+  const clean = (r) => { if (r && r.paths && r.paths.length) sb.storage.from('media').remove(r.paths).catch(() => { }); };   // the files this lot no longer uses
+  st.busy = true;
+  if (!total) {   // nothing new to upload: one quick save
+    try { clean(await rpc('dispatch_edit', { p_id: st.id, p_photos: items.map(kept) })); } finally { st.busy = false; }
+    await done(`Lot ${lot} updated.`); if (current === 'dispatch' && $('#sheet').hidden) route(); return;
+  }
+  if (NUPOK()) {   // the Android app takes the job and finishes it with the app closed
+    const j = nJob(`Lot ${lot}`, 'dispatch'), photos = items.map((x) => { if (x.p.keep) return kept(x); const ph = nShot(j, x.p); return { color: x.c, path: ph.path, thumb_path: ph.thumb_path }; });
+    nRpc(j, 'dispatch_edit', { p_id: st.id, p_photos: photos });
+    let took = false; try { took = await nSend(btn, j, () => { st.busy = false; }); } finally { if (document.contains(btn)) btn.textContent = 'Save'; if (!took) st.busy = true; }
+    if (took) { st.busy = false; await done(HANDED); return; }
+  }
+  try {
+    await upRun(btn, total, async (job) => {
+      const up = new Map();
+      for (let i = 0; i < total; i++) { job.tick(i, `Uploading photo ${i + 1} of ${total}...`); up.set(fresh[i].c, await uploadShot(fresh[i].p)); }
+      job.tick(total, 'Saving...');
+      clean(await within(UP.limit.save, rpc('dispatch_edit', { p_id: st.id, p_photos: items.map((x) => (x.p.keep ? kept(x) : { color: x.c, path: up.get(x.c).path, thumb_path: up.get(x.c).thumb_path })) })));   // the same change sent twice is saved once
+    }, () => { st.busy = false; });
+  } finally { st.busy = false; if (document.contains(btn)) btn.textContent = 'Save'; }
+  await done(`Lot ${lot} updated.`);
+  if (current === 'dispatch' && $('#sheet').hidden) route();
+});
 ACT.dispSend = (btn) => busy(btn, async () => {
   const st = DSH, lot = (($('#ds_lot') || {}).value || '').trim(); if (!lot) throw new Error('Enter the lot number.');
   const items = [1, 2, 3].filter((c) => st[c]).map((c) => ({ c, p: st[c] })), total = items.length; if (!total) throw new Error('Add at least one photo.');
