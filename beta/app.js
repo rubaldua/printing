@@ -7,6 +7,7 @@ const sb = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: tru
 const LOGIN_DOMAIN = '@dua-printing.local';
 const S = { me: null, series: [], printers: [], bosses: [], settings: {}, pendingShare: null, addSeries: null, addRequest: null };
 const PAGES = {}, ACT = {};
+let BSEL = null;    // the designs of one batch ticked in Approvals: { batch, ids }; it lives on while a ticked design is opened and closed again
 let QUEUE = null;   // the designs waiting in Approvals, in order, while the owner goes through them one after another
 const qOn = (id) => !!(QUEUE && S.me && ['owner', 'boss'].includes(S.me.role) && QUEUE.ids.includes(id));
 
@@ -500,9 +501,11 @@ let routeNo = 0;
 async function route() {
   if (!S.me || !$('#view')) return;
   closeSheet(true);
+  if (BSEL && !TICK && history.state && history.state.tick && /^#\/approvals/.test(location.hash)) TICK = bOff;   // back from an opened design of a batch: its ticks are still on
   if (history.state && history.state.tick && !TICK && !tickBack) { tickBack = true; history.back(); }   // a left-over step from ticking that is no longer on
   const parts = location.hash.replace(/^#\/?/, '').split('/'); const name = parts[0] || home().slice(2);
   const page = PAGES[name]; if (!page) { location.hash = home(); return; }
+  if (BSEL && name !== 'approvals' && name !== 'design') { BSEL = null; TICK = null; }   // the ticks of a batch end when Approvals is left for another page
   if (!['design', 'approvals', 'add', 'color'].includes(name)) QUEUE = null;
   if (typeof closeDrawer === 'function') closeDrawer();
   if (typeof MQ !== 'undefined' && !['mphoto', 'market', 'gallery', 'trips'].includes(name)) MQ = null;
@@ -594,16 +597,45 @@ PAGES.approvals = async (view, _a, alive) => {
     if (done.has(d.batch_id)) return; done.add(d.batch_id); flush(); g.sort((a, b) => String(a.code).localeCompare(String(b.code), undefined, { numeric: true })); g.forEach((x) => order.push(x.id));
     const same = g.every((x) => x.series_id === g[0].series_id) ? g[0].series_id : null;
     const who = g[0].selected && g.every((x) => x.selected && x.selected.id === g[0].selected.id) ? g[0] : null;
-    out.push(`<div class="card batch"><h3>${g.length} designs together \u00B7 ${esc(g[0].printer || '')}</h3>${who ? sel(who) : ''}<div class="minis">${g.map((x) => `<a class="mini" href="#/design/${x.id}">${img(x.thumb)}</a>`).join('')}</div>
-      <div class="small mute" style="margin-bottom:8px">Tap a photo to go through them one by one: swipe for the next, and the next opens by itself after you decide.</div>
-      <label class="f">Series for all<select id="bs_${d.batch_id}">${seriesOptions(same, 'Decide later (series pending)')}</select></label>
-      <button class="btn green full" data-act="approveBatch" data-b="${d.batch_id}">Approve all ${g.length}</button></div>`);
+    const canPick = isMgr() && SRV() >= 21, pk = canPick && BSEL && BSEL.batch === d.batch_id ? BSEL.ids : null;
+    if (pk) [...pk].forEach((id) => { if (!g.some((x) => x.id === id)) pk.delete(id); });   // decided meanwhile
+    out.push(`<div class="card batch${pk ? ' picking' : ''}" data-b="${d.batch_id}"><h3>${g.length} designs together \u00B7 ${esc(g[0].printer || '')}</h3>${who ? sel(who) : ''}<div class="minis">${g.map((x) => `<a class="mini${pk && pk.has(x.id) ? ' picked' : ''}" href="#/design/${x.id}" data-id="${x.id}">${img(x.thumb)}${pk ? `<span class="tk" role="button" data-act="bTick" data-id="${x.id}">${pk.has(x.id) ? '\u2713' : ''}</span>` : ''}</a>`).join('')}</div>
+      <div class="small mute" style="margin-bottom:8px">${pk ? 'Tap a circle to tick a design. Tap a photo to open it: you can tick it there too, and swipe to the next.' : 'Tap a photo to go through them one by one: swipe for the next, and the next opens by itself after you decide.' + (canPick ? ' Hold a photo to tick several.' : '')}</div>
+      <label class="f">${pk ? 'Series for the ticked ones' : 'Series for all'}<select id="bs_${d.batch_id}">${seriesOptions(same, 'Decide later (series pending)')}</select></label>
+      ${pk ? `<div class="row bselrow"><b class="grow bcount">${pk.size} selected</b><button class="btn line small" data-act="bCancel">Cancel</button></div>
+        <div class="row bacts"><button class="btn green grow" data-act="bApprove" ${pk.size ? '' : 'disabled'}>Approve</button><button class="btn amber soft grow" data-act="bBack" ${pk.size ? '' : 'disabled'}>Send back</button><button class="btn line grow" data-act="bReject" ${pk.size ? '' : 'disabled'}>Not selected</button></div>`
+      : `<button class="btn green full" data-act="approveBatch" data-b="${d.batch_id}">Approve all ${g.length}</button>`}</div>`);
   });
   flush();
   QUEUE = order.length ? { ids: order, series: {} } : null;
   view.innerHTML = out.length ? out.join('') : '<div class="empty"><b>Nothing waiting</b>New uploads, replacements and colour matchings will show here for your approval.</div>';
   hydrate(view);
+  // ticks made here or on an opened design: the back button first lets go of them
+  if (BSEL && !(groups[BSEL.batch] && groups[BSEL.batch].length > 1 && done.has(BSEL.batch))) { BSEL = null; tickOff(); }
+  else if (BSEL && !TICK) tickOn(bOff);
 };
+// ticking several designs of a batch (owner, boss): hold a photo, or tap the circle on an opened design
+const bRedraw = () => { const y = window.scrollY; return route().then(() => window.scrollTo(0, y)); };
+function bOff() {   // Back on the batch lets go of the ticks; opening one of its designs keeps them
+  if (/^#\/design\//.test(location.hash)) return;
+  BSEL = null; if (current === 'approvals' && /^#\/approvals/.test(location.hash)) bRedraw();
+}
+ACT.bCancel = () => { BSEL = null; tickOff(); bRedraw(); };
+ACT.bTick = (el) => {
+  if (!BSEL) return; const id = el.dataset.id, on = !BSEL.ids.has(id); if (on) BSEL.ids.add(id); else BSEL.ids.delete(id);
+  el.textContent = on ? '\u2713' : ''; el.parentNode.classList.toggle('picked', on);
+  const card = el.closest('.card.batch'), n = BSEL.ids.size; $('.bcount', card).textContent = n + ' selected'; $$('.bacts .btn', card).forEach((b) => { b.disabled = !n; });
+};
+let BLP = null;
+document.addEventListener('pointerdown', (e) => {
+  const a = e.target.closest && e.target.closest('.card.batch a.mini'); if (!a || current !== 'approvals' || !isMgr() || SRV() < 21) return;
+  const b = a.closest('.card.batch').dataset.b; if (BSEL && BSEL.batch === b) return;
+  BLP = { x: e.clientX, y: e.clientY, t: setTimeout(() => { BLP = null; LPBLOCK = Date.now(); BSEL = { batch: b, ids: new Set([a.dataset.id]) }; buzz(15); bRedraw(); }, 480) };
+});
+const blpEnd = (e) => { if (BLP && (e.type !== 'pointermove' || Math.abs(e.clientX - BLP.x) + Math.abs(e.clientY - BLP.y) > 12)) { clearTimeout(BLP.t); BLP = null; } };
+['pointerup', 'pointercancel', 'pointermove'].forEach((t) => document.addEventListener(t, blpEnd));
+document.addEventListener('scroll', () => { if (BLP) { clearTimeout(BLP.t); BLP = null; } }, true);
+document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('.card.batch a.mini')) e.preventDefault(); });
 ACT.approveBatch = (btn) => busy(btn, async () => {
   const s = val('bs_' + btn.dataset.b);
   const r = await rpc('review_batch', { p_batch: btn.dataset.b, p_series: s || null, p_later: !s });
