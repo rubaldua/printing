@@ -48,7 +48,76 @@ const ICON = {
   dispatch: '<svg viewBox="0 0 24 24"><path d="M2.5 6h11v10h-11zM13.5 10h4l3.5 3.5V16h-7.5"/><circle cx="7" cy="18" r="1.9"/><circle cx="17" cy="18" r="1.9"/></svg>',
   todo: '<svg viewBox="0 0 24 24"><path d="M10 6h10M10 12h10M10 18h10M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>',
   noseries: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
-  requests: '<svg viewBox="0 0 24 24"><path d="M4 13l2-8h12l2 8v6H4v-6z"/><path d="M4 13h5a3 3 0 0 0 6 0h5"/></svg>'
+  requests: '<svg viewBox="0 0 24 24"><path d="M4 13l2-8h12l2 8v6H4v-6z"/><path d="M4 13h5a3 3 0 0 0 6 0h5"/></svg>',
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  gallery: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 18l5-5 3.5 3.5L15 14l5 5"/></svg>',
+  settings: '<svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>',
+  upload: '<svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>'
+};
+// the picture beside each line of the side menu, and the words on the add button of each page
+const MENU_ICON = { library: 'library', approvals: 'approvals', todo: 'todo', market: 'market', gallery: 'gallery', noseries: 'noseries', printers: 'printers', dispatch: 'dispatch', archive: 'archive', mine: 'upload', requests: 'requests', pseries: 'series', alerts: 'bell', more: 'settings' };
+const ADD_LABEL = { library: 'Add design', mine: 'Add design', market: 'Add photos', dispatch: 'New dispatch' };
+
+// ------------------------------------------------------------------ languages
+// The screens are written in English. For Hindi or Punjabi the words are swapped as they appear on the page, from the phrase
+// list of that language (lang-hi.js, lang-pa.js). A phrase that is not in the list stays in English, so nothing can go missing.
+// Names, codes, notes and voice notes are never touched. The choice is kept on this phone. The word "Language" itself is
+// always shown in English (data-nt marks what is not translated), so anyone can find the way back.
+const LANGS = { en: 'English', hi: '\u0939\u093F\u0928\u094D\u0926\u0940', pa: '\u0A2A\u0A70\u0A1C\u0A3E\u0A2C\u0A40' };
+const LANG_EN = { en: 'English', hi: 'Hindi', pa: 'Punjabi' };
+let LANG = 'en'; try { const l = localStorage.getItem('printing_lang'); if (l && LANGS[l]) LANG = l; } catch (e) { }
+const TR = { map: null, pats: [], on: false }, TR_ATTR = ['placeholder', 'aria-label', 'title'];
+function trOne(k, deep) {   // one phrase without the spaces around it; undefined when the list has nothing for it
+  const hit = TR.map[k]; if (hit !== undefined) return hit;
+  for (let i = 0; i < TR.pats.length; i++) {
+    const m = TR.pats[i][0].exec(k);
+    // the changing part may itself be a phrase ("3 designs" inside "Uploading 3 designs"): it is looked up too, two levels at most
+    if (m) return TR.pats[i][1].replace(/\{(\d)\}/g, (_, n) => { const v = m[+n] || ''; if (!/[A-Za-z]/.test(v)) return v; const t = (deep || 0) < 2 ? trOne(v, (deep || 0) + 1) : TR.map[v]; return t !== undefined ? t : v; });
+  }
+  // a line of parts joined by " · " ("200 series · Alpha Prints"): each part is looked up by itself; names, codes and times stay
+  if ((deep || 0) < 2 && k.indexOf(' \u00B7 ') > 0) {
+    let any = false;
+    const out = k.split(' \u00B7 ').map((p) => { if (!/[A-Za-z]/.test(p)) return p; const t = trOne(p, (deep || 0) + 1); if (t === undefined) return p; any = true; return t; });
+    if (any) return out.join(' \u00B7 ');
+  }
+}
+function trText(v) {
+  if (!v || !/[A-Za-z]/.test(v)) return v;
+  const k = v.replace(/\s+/g, ' ').trim(); if (k.length < 2) return v;
+  const t = trOne(k); if (t === undefined) return v;
+  return v.match(/^\s*/)[0] + t + v.match(/\s*$/)[0];
+}
+function trNode(n) {
+  const p = n.parentNode; if (!p || p.nodeType !== 1 || /^(SCRIPT|STYLE|TEXTAREA)$/.test(p.nodeName) || p.closest('[data-nt]')) return;
+  const v = n.nodeValue, t = trText(v); if (t !== v) n.nodeValue = t;
+}
+function trEl(el) { if (el.closest('[data-nt]')) return; TR_ATTR.forEach((a) => { const v = el.getAttribute(a); if (v) { const t = trText(v); if (t !== v) el.setAttribute(a, t); } }); }
+function trTree(root) {
+  if (root.nodeType === 3) return trNode(root);
+  if (root.nodeType !== 1 || root.closest('[data-nt]')) return;
+  trEl(root); root.querySelectorAll('[placeholder],[aria-label],[title]').forEach(trEl);
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), all = []; while (w.nextNode()) all.push(w.currentNode); all.forEach(trNode);
+}
+function trStart() {
+  if (LANG === 'en' || TR.on || TR.asked) return; TR.asked = true; document.documentElement.lang = LANG;
+  const s = document.createElement('script'); s.src = 'lang-' + LANG + '.js' + (window.PRINTING_BUILD ? '?v=' + encodeURIComponent(window.PRINTING_BUILD) : '');
+  s.onload = () => {
+    const L = window.PRINTING_LANG && window.PRINTING_LANG[LANG]; if (!L) return;
+    TR.map = L.map; TR.pats = L.pats.map((p) => [new RegExp(p[0]), p[1]]); TR.on = true;
+    new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'characterData') trNode(m.target); else if (m.type === 'attributes') trEl(m.target); else m.addedNodes.forEach(trTree); } })
+      .observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: TR_ATTR });
+    trTree(document.body);
+  };
+  s.onerror = () => { TR.asked = false; };   // no internet just now: the screens stay in English and it is tried again at the next start
+  document.head.appendChild(s);
+}
+ACT.langSheet = () => sheet(`<h2 data-nt>Language</h2><div data-nt>${Object.keys(LANGS).map((l) => `<button class="btn full ${l === LANG ? '' : 'line'}" style="margin-bottom:10px" data-act="langSet" data-id="${l}">${LANGS[l]}${l === 'en' ? '' : ' \u00B7 ' + LANG_EN[l]}</button>`).join('')}</div>
+  <p class="small mute">Only this ${DEVICE} changes. Names, codes, notes and notifications stay as they are.</p>`);
+ACT.langSet = (el) => {
+  const l = el.dataset.id; if (!LANGS[l]) return; if (l === LANG) return closeSheet();
+  if (upHold()) return;
+  try { localStorage.setItem('printing_lang', l); } catch (e) { return toast('This phone could not keep the choice.', true); }
+  location.reload();
 };
 
 // ------------------------------------------------------------------ small UI helpers
@@ -246,6 +315,12 @@ async function hydrate(root) {
 
 // ------------------------------------------------------------------ login and first-time setup
 async function boot() {
+  trStart();
+  // photos fade in as they arrive (a class on the page turns it on, so nothing is hidden if this part never runs)
+  document.documentElement.classList.add('fx');
+  const shown = (e) => { const t = e.target; if (t && t.tagName === 'IMG') t.classList.add('lit'); };
+  document.addEventListener('load', shown, true); document.addEventListener('error', shown, true);
+  setInterval(() => document.querySelectorAll('img:not(.lit)').forEach((i) => { if (i.complete) i.classList.add('lit'); }), 1500);   // a safety net
   window.addEventListener('hashchange', route);
   window.addEventListener('popstate', (e) => {
     tickBack = false;
@@ -270,19 +345,19 @@ async function boot() {
 async function showGate() {
   let setup = false;
   try { setup = await rpc('needs_setup'); } catch (e) {
-    $('#app').innerHTML = `<div class="login"><div class="logo">P</div><h1>Printing</h1><p class="sub">${esc(friendly(e))}</p><button class="btn full" data-act="retry">Try again</button></div>`; return;
+    $('#app').innerHTML = `<div class="login"><img class="logo" src="icon-192.png" alt=""><h1>Printing</h1><p class="sub">${esc(friendly(e))}</p><button class="btn full" data-act="retry">Try again</button></div>`; return;
   }
   $('#app').innerHTML = setup ? `
-    <div class="login"><div class="logo">P</div><h1>Printing</h1><p class="sub">First-time setup: create the owner login</p>
+    <div class="login"><img class="logo" src="icon-192.png" alt=""><h1>Printing</h1><p class="sub">First-time setup: create the owner login</p>
     <label class="f">Your name<input id="s_name" autocomplete="name"></label>
     <label class="f">Username (for logging in)<input id="s_user" autocapitalize="none" autocomplete="username" placeholder="for example: rubal"></label>
     <label class="f">Password<input id="s_pass" type="password" autocomplete="new-password"></label>
     <label class="f">Password again<input id="s_pass2" type="password" autocomplete="new-password"></label>
     <button class="btn full" data-act="setup">Create owner login</button></div>` : `
-    <div class="login"><div class="logo">P</div><h1>Printing</h1><p class="sub">Dua Garments design library</p>
+    <div class="login"><img class="logo" src="icon-192.png" alt=""><h1>Printing</h1><p class="sub">Dua Garments design library</p>
     <label class="f">Username<input id="l_user" autocapitalize="none" autocomplete="username"></label>
     <label class="f">Password<input id="l_pass" type="password" autocomplete="current-password"></label>
-    <button class="btn full" data-act="login">Log in</button>${CHANNEL === 'beta' ? `<p class="small mute center" style="margin-top:18px">This ${DEVICE} is on the Beta version. <a href="#" data-act="betaOff">Switch to Live</a></p>` : ''}</div>`;
+    <button class="btn full" data-act="login">Log in</button><p class="center" style="margin:18px 0 0"><button class="btn small soft" data-act="langSheet" data-nt>Language \u00B7 ${LANGS[LANG]}</button></p>${CHANNEL === 'beta' ? `<p class="small mute center" style="margin-top:18px">This ${DEVICE} is on the Beta version. <a href="#" data-act="betaOff">Switch to Live</a></p>` : ''}</div>`;
 }
 // ------------------------------------------------------------------ new builds, and the Beta copy of the screens
 // The screens are loaded from the internet. When a newer build is online, the app reloads itself at a quiet moment.
@@ -393,21 +468,24 @@ function tabsFor() {
   const r = role();
   if (r === 'printer') return [['mine', 'My designs', 'library'], ['requests', 'Requests', 'requests'], ['pseries', 'Series', 'series']].concat(SRV() >= 18 ? [['dispatch', 'Dispatch', 'dispatch']] : []);
   const t = [['library', 'Library', 'library']];
-  if (isMgr()) t.push(['approvals', 'Approvals', 'approvals'], ['market', 'Market photos', 'market']);
-  if (r === 'employee') t.push(['todo', 'To-Do', 'todo'], ['market', 'Market photos', 'market'], ['printers', 'Printers', 'printers']);
+  if (isMgr()) t.push(['approvals', 'Approvals', 'approvals'], ['market', 'Market', 'market']);
+  if (r === 'employee') t.push(['todo', 'To-Do', 'todo'], ['market', 'Market', 'market']);
+  if (SRV() >= 18) t.push(['dispatch', 'Dispatch', 'dispatch']);   // what the printers are sending; Printers is in the side menu
   t.push(['noseries', 'Series pending', 'noseries']);
   return t;
 }
-let current = '';
+let current = '', tabWas = '';
 function drawTabs() {
   const el = $('#tabs'); if (!el) return;
-  el.innerHTML = tabsFor().map(([k, label, ic]) => `<a href="#/${k}" class="${current === k ? 'on' : ''}">${ICON[ic]}${label}${tabDots(k)}</a>`).join('');
+  const fresh = current !== tabWas; tabWas = current;   // the highlight moves in only when the tab changes, not on every redraw
+  el.innerHTML = tabsFor().map(([k, label, ic]) => `<a href="#/${k}" class="${current === k ? 'on' + (fresh ? ' new' : '') : ''}">${ICON[ic]}${label}${tabDots(k)}</a>`).join('');
 }
 // the number circles on a tab. To-Do has two: red for New, yellow for Follow up. A printer's My designs counts what was sent back.
 function tabDots(k) {
   const m = S.me || {}, dot = (n, cls) => (n ? `<span class="dot ${cls || ''}">${n > 99 ? '99+' : n}</span>` : '');
   if (k === 'todo' && m.todo_new != null) return dot(m.todo_new) + dot(m.todo_follow, 'amber left');
   if (k === 'mine') return isPrinter() ? dot(m.sent_back) : '';
+  if (k === 'dispatch') return isPrinter() ? '' : dot(m.dispatch_today, 'calm');   // lots sent today: a count, not an alarm
   return dot(m[k]);
 }
 function drawBell() { const b = $('#bell'); if (b) b.innerHTML = ICON.bell + (S.me.unseen ? `<span class="dot">${S.me.unseen > 99 ? '99+' : S.me.unseen}</span>` : ''); }
@@ -431,11 +509,14 @@ async function route() {
   current = name; const no = ++routeNo; const view = $('#view');
   const isTab = tabsFor().some((t) => t[0] === name) || menuItems().some((t) => t[0] === name);   // every page of the bottom bar and the side menu
   $('#tabs').hidden = !isTab; $('#fab').hidden = !((canAdd() && ['library', 'mine'].includes(name)) || (name === 'market' && canMarket()) || (name === 'dispatch' && isPrinter() && SRV() >= 18));
+  { const f = $('#fab'), lab = ADD_LABEL[name] || 'Add'; f.innerHTML = ICON.plus + '<span>' + lab + '</span>'; f.setAttribute('aria-label', lab); }
   if (NEWBUILD && isTab) { applyBuild(); }
-  drawTabs(); view.innerHTML = '<div class="spin"></div>'; window.scrollTo(0, 0);
+  drawTabs(); clearTimeout(enterT); view.classList.add('enter'); view.innerHTML = '<div class="spin"></div>'; window.scrollTo(0, 0);
   try { await page(view, parts.slice(1), () => no === routeNo); } catch (e) { if (no === routeNo) view.innerHTML = `<div class="empty"><b>Could not load</b>${esc(friendly(e))}<br><br><button class="btn" data-act="reload">Try again</button></div>`; }
+  if (no === routeNo) enterT = setTimeout(() => view.classList.remove('enter'), 700);
 }
 ACT.reload = () => route();
+let enterT = 0;
 ACT.upRetry = () => { const j = UP.jobs.find((x) => x.state === 'stopped'); if (j) { j.state = 'queued'; j.tries = 0; upDraw(); upNext(); } };
 ACT.upStopAsk = () => sheet('<h2>Stop this upload?</h2><p class="mute">What is already saved stays. The photos that are not sent yet are dropped, and you would have to add them again.</p><button class="btn red full" data-act="upStop">Stop the upload</button><button class="btn line full" style="margin-top:8px" data-act="closeSheet">Keep it going</button>');
 ACT.upStop = () => { const j = UP.jobs.find((x) => x.state === 'stopped') || UP.jobs.find((x) => x.state === 'wait'); closeSheet(); if (!j) return; UP.jobs.splice(UP.jobs.indexOf(j), 1); if (j.release) j.release(); j.reject(upGone()); upDraw(); toast('Upload stopped.'); upNext(); };
@@ -483,7 +564,7 @@ PAGES.library = async (view, _a, alive) => {
   const chips = [`<button class="chip ${st.series ? '' : 'on'}" data-s="">All</button>`].concat(S.series.filter((s) => s.active).map((s) => `<button class="chip ${st.series === s.id ? 'on' : ''}" data-s="${s.id}">${esc(s.name)}</button>`));
   view.innerHTML = `${searchBox('Search by code, tag or printer')}<div class="chips">${chips.join('')}</div><div id="g"></div>`;
   const draw = () => grid($('#g'), () => ({ p_view: 'library', p_series: st.series, p_search: val('q') || null }),
-    `<div class="empty"><b>No designs here yet</b>${canAdd() ? 'Tap + to add the first design.' : 'Approved designs will show here.'}</div>`, alive);
+    `<div class="empty"><b>No designs here yet</b>${canAdd() ? 'Tap "Add design" to add the first design.' : 'Approved designs will show here.'}</div>`, alive);
   chipRow(view, () => st.series || '', (v) => { st.series = v || null; draw(); });
   onSearch(draw); await draw();
 };
@@ -539,7 +620,7 @@ PAGES.mine = async (view, _a, alive) => {
     const F = [['', 'All', c.total], ['pending', 'Waiting', c.pending], ['sent_back', 'Sent back', c.sent_back], ['archive', 'Not selected', c.archived]];
     if (!F.some((f) => f[0] === st.f)) st.f = '';
     view.innerHTML = `<div class="chips">${F.map(([k, l, n]) => `<button class="chip ${k === 'sent_back' && n ? 'hot' : ''}" data-s="${k}">${l} (${n})</button>`).join('')}</div><div id="g"></div>`;   // Sent back stays red until the corrected design is uploaded
-    const draw = () => grid($('#g'), () => ({ p_view: st.f || 'all' }), `<div class="empty"><b>${c.total ? 'Nothing in this list' : 'No designs yet'}</b>${c.total ? '' : 'Tap + to send a design for approval.'}</div>`, alive, { status: true });
+    const draw = () => grid($('#g'), () => ({ p_view: st.f || 'all' }), `<div class="empty"><b>${c.total ? 'Nothing in this list' : 'No designs yet'}</b>${c.total ? '' : 'Tap "Add design" to send a design for approval.'}</div>`, alive, { status: true });
     chipRow(view, () => st.f, (v) => { st.f = v; draw(); });
     await draw(); return;
   }
@@ -551,7 +632,7 @@ PAGES.mine = async (view, _a, alive) => {
   const draw = () => {
     const items = r.items.filter((d) => !st.f || d.status === st.f);
     $('#g').innerHTML = items.length ? `<div class="grid">${items.map((d) => tile(d, { status: true })).join('')}</div>`
-      : `<div class="empty"><b>${r.items.length ? 'Nothing in this list' : 'No designs yet'}</b>${r.items.length ? '' : 'Tap + to add a design.'}</div>`;
+      : `<div class="empty"><b>${r.items.length ? 'Nothing in this list' : 'No designs yet'}</b>${r.items.length ? '' : 'Tap "Add design" to add a design.'}</div>`;
     hydrate($('#g'));
   };
   view.innerHTML = `<div class="chips">${F.map(([k, l]) => `<button class="chip" data-s="${k}">${l}${k ? ` (${r.items.filter((d) => d.status === k).length})` : ''}</button>`).join('')}</div><div id="g"></div>`;

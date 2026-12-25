@@ -188,6 +188,7 @@ PAGES.more = async (view) => {
   view.innerHTML = `<div class="card"><div class="bold" style="font-size:17px">${esc(S.me.name)}</div><div class="small mute">${ROLES[S.me.role]}${S.me.printer ? ' \u00B7 ' + esc(S.me.printer) : ''} \u00B7 username ${esc(S.me.username)}</div></div>
     <div class="list">${rows.map(([h, t, s]) => `<a href="${h}"><div class="grow"><div class="t">${t}</div><div class="s">${s}</div></div><span class="go">\u203A</span></a>`).join('')}
     ${isMgr() ? `<div class="item" data-act="briefToSheet"><div class="grow"><div class="t">Market briefs go to</div><div class="s">${esc((S.settings.market_assignee || {}).name || 'Nobody chosen yet')}</div></div><span class="go">\u203A</span></div>` : ''}
+    <div class="item" data-act="upHelp"><div class="grow"><div class="t">Uploads with the app closed</div><div class="s">${NUPOK() ? 'On for this phone. After "You can close the app", the phone finishes by itself.' : window.Android ? 'Needs the newer app (1.9). Until then, keep the app open while photos upload.' : 'Only in the Android app. Here, keep this page open while photos upload.'}</div></div><span class="go">\u203A</span></div>
     ${isMgr() || CHANNEL === 'beta' ? `<div class="item" data-act="${CHANNEL === 'beta' ? 'betaSheet' : 'betaAsk'}"><div class="grow"><div class="t">Beta version</div><div class="s">${CHANNEL === 'beta' ? `On for this ${DEVICE}. New builds come here first.` : `Off. This ${DEVICE} uses the Live version.`}</div></div><span class="go">\u203A</span></div>` : ''}
     ${owner ? `<div class="item" data-act="testEnter" data-id="printer"><div class="grow"><div class="t">Try the printer's view</div><div class="s">See the app as a printing company does, on a dummy company called Test Printer</div></div><span class="go">\u203A</span></div>
     <div class="item" data-act="testEnter" data-id="employee"><div class="grow"><div class="t">Try the employee's view</div><div class="s">See the app as an employee does, on a dummy login</div></div><span class="go">\u203A</span></div>
@@ -230,3 +231,9 @@ window.onShared = async function (names) {
 };
 
 boot().then(() => { window.PRINTING_BOOTED = true; const k = document.getElementById('stuck'); if (k) k.remove(); try { if (window.Android && window.Android.pageReady) window.Android.pageReady(); } catch (e) { } });
+
+ACT.upHelp = () => sheet(`<h2>Uploads with the app closed</h2>${NUPOK() ? `<p>After you send photos, the app first prepares them. Keep it open for those few seconds. When it says <b>You can close the app</b>, the phone uploads by itself and shows a notification with the progress.</p>
+  <p class="mute">If uploads stop when the app is closed, the phone is saving battery. Open the phone's Settings, then Apps, Printing, Battery, and choose <b>Unrestricted</b> (on Xiaomi, Oppo, Vivo and Realme also allow <b>Autostart</b>).</p>
+  <p class="mute">If the phone has no internet for more than about an hour, open the app once and the upload carries on.</p>` : window.Android ? '<p>This needs the newer Printing app (1.9). With this app, keep it open until the bar at the top is gone.</p>'
+  : '<p>A web page cannot upload after it is closed, on a computer or on an iPhone. Keep this page open until the bar at the top is gone. It can stay in the background on a computer; on an iPhone keep it on screen.</p><p class="mute">The Android app uploads by itself with the app closed.</p>'}
+  <button class="btn full" data-act="closeSheet">OK</button>`);

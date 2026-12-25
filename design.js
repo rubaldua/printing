@@ -152,7 +152,8 @@ function drawDesign(view) {
       ${pend.note ? `<div class="small" style="margin:8px 0">Note: ${esc(pend.note)}</div>` : ''}
       ${d.ref ? `<div class="refrow"><button type="button" class="mini" data-act="viewRef">${img(d.ref.thumb)}</button><span>Market photo this sample was made from<br><span class="mute">${esc(d.ref.trip || '')}</span></span></div>` : ''}
       ${isMgr() ? `<label class="f" style="margin-top:10px">Series<select id="r_series">${seriesOptions(sel, 'Decide later (series pending)')}</select></label><div id="r_exc"></div>` : ''}
-      <div class="row wrap">${isMgr() ? '<button class="btn green grow" data-act="approve">Approve</button>' : ''}${canRequest() ? '<button class="btn amber" data-act="sendBack">Send back</button>' : ''}${isMgr() ? '<button class="btn line" data-act="reject">Not selected</button>' : ''}</div></div>`;
+      ${isMgr() ? '<button class="btn green full" data-act="approve">Approve</button>' : ''}
+      <div class="row" style="margin-top:10px">${canRequest() ? '<button class="btn amber soft grow" data-act="sendBack">Send back</button>' : ''}${isMgr() ? '<button class="btn line grow" data-act="reject">Not selected</button>' : ''}</div></div>`;
   }
 
   if (d.status === 'approved' && !d.series_id && !pend) {
@@ -196,7 +197,7 @@ function drawDesign(view) {
   if (d.versions.length > 1) {
     const VS = { approved: 'Current', pending: 'Waiting', sent_back: 'Sent back', rejected: 'Not selected', superseded: 'Old version', withdrawn: 'Withdrawn' };
     const RV = { approved: 'Approved by', superseded: 'Approved by', sent_back: 'Sent back by', rejected: 'Not selected by' };
-    h += `<div class="card"><h3>History</h3><div class="list hist" style="box-shadow:none;margin:0 -14px -14px;border-radius:0 0 14px 14px">${d.versions.map((v) => `
+    h += `<div class="card"><h3>History</h3><div class="list hist incard">${d.versions.map((v) => `
       <div class="item" data-act="view" data-v="${v.id}" data-i="0"><div class="th">${img(v.photos[0] && v.photos[0].thumb)}</div><div class="grow"><div class="t">Version ${v.no}${v.total != null ? ' \u00B7 ' + money(v.total) : ''}</div>
       <div class="s">${VS[v.status]} \u00B7 ${fdate(v.created_at)}${v.by ? ' \u00B7 ' + esc(v.by) : ''}</div>${v.review_note ? `<div class="s">"${esc(v.review_note)}"${v.changes_by ? ' \u00B7 asked by ' + esc(v.changes_by.name) : ''}</div>` : ''}
       ${v.reviewed_by && RV[v.status] ? `<div class="s">${RV[v.status]} ${esc(v.reviewed_by)}${v.reviewed_at ? ' \u00B7 ' + ftime(v.reviewed_at) : ''}</div>` : ''}</div><span class="go">\u203A</span></div>`).join('')}</div></div>`;
@@ -350,7 +351,7 @@ ACT.editGo = (btn) => busy(btn, async () => {
   await rpc('update_design', { p_id: D.id, p_series: val('e_series') || null, p_printer: val('e_printer') || null, p_selected_boss: faceVal('e_boss'), p_received_on: val('e_date') || null, p_tags: val('e_tags').split(',').map((t) => t.trim()).filter(Boolean) });
   closeSheet(); toast('Saved'); await loadLookups(); await reloadDesign();
 });
-ACT.deleteSheet = () => sheet(`<h2>Delete ${esc(D.code)}?</h2><p class="mute">The design, its photos, colours, history and voice notes are removed for everyone. This cannot be undone.${(D.family || []).length ? ' Its copies in other series stay.' : ''}${D.ref ? ' It was made from a market photo: the request to this printer is removed too, and the photo goes back to New in Market photos, unless another printer still has it.' : ''}</p><button class="btn red full" data-act="deleteGo">Delete</button><button class="btn line full" style="margin-top:8px" data-act="closeSheet">Keep it</button>`);
+ACT.deleteSheet = () => sheet(`<h2>Delete ${esc(D.code)}?</h2><p class="mute">The design, its photos, colours, history and voice notes are removed for everyone. This cannot be undone.${(D.family || []).length ? '<span> Its copies in other series stay.</span>' : ''}${D.ref ? '<span> It was made from a market photo: the request to this printer is removed too, and the photo goes back to New in Market photos, unless another printer still has it.</span>' : ''}</p><button class="btn red full" data-act="deleteGo">Delete</button><button class="btn line full" style="margin-top:8px" data-act="closeSheet">Keep it</button>`);
 ACT.closeSheet = () => closeSheet();
 ACT.deleteGo = (btn) => busy(btn, async () => {
   const r = await rpc('delete_design', { p_id: D.id });

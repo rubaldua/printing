@@ -131,16 +131,86 @@ function upDropAll() { clearTimeout(UP.timer); const all = UP.jobs; UP.jobs = []
 function upDraw() {
   const el = $('#upbar'); if (!el) return;
   const j = UP.jobs.find((x) => x.state === 'run') || UP.jobs.find((x) => x.state === 'wait') || UP.jobs[0];
-  if (!j) { el.hidden = true; el.innerHTML = ''; return; }
-  const more = UP.jobs.length - 1, pct = j.total ? Math.round(100 * Math.min(j.done, j.total) / j.total) : 0;
-  const text = j.state === 'wait' ? `No internet. ${j.done} of ${j.total} sent. It carries on by itself.` : j.state === 'stopped' ? `Stopped at ${j.done} of ${j.total}. ${j.error}` : (j.text || 'Uploading...');
+  if (!j) {   // nothing from this page: show what the phone itself is uploading
+    const n = NUP.jobs.find((x) => x.state === 'run') || NUP.jobs[0]; if (!n) { el.hidden = true; el.innerHTML = ''; return; }
+    const np = n.total ? Math.round(100 * Math.min(n.done, n.total) / n.total) : 0, rest = NUP.jobs.length - 1, cls = n.state === 'failed' ? 'stopped' : n.state === 'token' ? 'wait' : 'run';
+    const nt = n.state === 'failed' ? `Stopped: ${n.title}. ${n.error}` : n.state === 'token' ? `${n.title}: waiting for the login, it carries on in a moment.` : `Uploading ${n.title} \u00B7 ${np}%. You can close the app.`;
+    el.className = cls; el.hidden = false;
+    el.innerHTML = `<div class="r">${cls === 'run' ? '<i class="sp"></i>' : ''}<span class="t">${esc(nt)}${rest > 0 ? ` <span class="m">\u00B7 ${rest} more waiting</span>` : ''}</span>${cls === 'stopped' ? `<button data-act="nupRetry" data-id="${esc(n.id)}">Retry</button><button class="x" data-act="nupDropAsk" data-id="${esc(n.id)}" aria-label="Drop this upload">\u2715</button>` : ''}</div><div class="l"><i style="width:${np}%"></i></div>`;
+    return;
+  }
+  const more = UP.jobs.length - 1, pct = j.total ? Math.round(100 * Math.min(j.done, j.total) / j.total) : 0, stay = window.Android ? ' Keep the app open.' : ' Keep this page open.';   // the page itself is working: it must stay open
+  const text = j.state === 'wait' ? `No internet. ${j.done} of ${j.total} sent. It carries on by itself.` : j.state === 'stopped' ? `Stopped at ${j.done} of ${j.total}. ${j.error}` : (j.text || 'Uploading...') + stay;
   if (j.btn && document.contains(j.btn)) j.btn.textContent = j.state === 'wait' ? 'Waiting for internet...' : (j.text || j.btn.textContent);
   el.className = j.state; el.hidden = false;
   el.innerHTML = `<div class="r">${j.state === 'run' ? '<i class="sp"></i>' : ''}<span class="t">${esc(text)}${more > 0 ? ` <span class="m">\u00B7 ${more} more waiting</span>` : ''}</span>${j.state === 'stopped' ? '<button data-act="upRetry">Retry</button>' : ''}${j.state !== 'run' ? '<button class="x" data-act="upStopAsk" aria-label="Stop this upload">\u2715</button>' : ''}</div><div class="l"><i style="width:${pct}%"></i></div>`;
 }
+// ------------------------------------------------------------------ uploads the Android app finishes by itself
+// With the newer app (1.9) the phone itself finishes an upload, also when the app is closed or swiped away. The page
+// prepares the photos, hands them to the app with the list of things to save (a "job"), and the app reports how far
+// it is. Without that app (a browser, an iPhone, an older app) the page does the upload itself, as above.
+// CFG.native = false in config.js switches this off for everyone, without a new app.
+const NUPOK = () => { try { return CFG.native !== false && !!window.Android && typeof Android.upVersion === 'function' && Android.upVersion() >= 1; } catch (e) { return false; } };
+const NUP = { jobs: [], t: null, tokenAt: 0 };
+const b64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('Could not read the photo.')); r.readAsDataURL(blob); });
+function nJob(title, kind, meta) { return { id: uuid(), title, kind, meta: meta || null, steps: [], files: [] }; }
+function nFile(j, path, type, make) { const name = j.files.length + (type === 'image/jpeg' ? '.jpg' : '.bin'); j.files.push({ name, make }); j.steps.push({ t: 'file', file: name, path, type }); }
+// okIf: words of the server that mean "saved on an earlier try"; once: never sent a second time by itself; soft: if it fails the rest still counts; keep: its answer comes back
+function nRpc(j, fn, args, o) { j.steps.push(Object.assign({ t: 'rpc', fn, args }, o || {})); }
+function nClip(j, clip) {
+  if (!clip) return null; if (clip.path) return clip.path;
+  const t = clip.blob.type || '', ext = /mp4|m4a|aac/.test(t) ? 'm4a' : (/ogg/.test(t) ? 'ogg' : 'webm');
+  clip.npath = clip.npath || `${S.me.id}/${uuid()}.${ext}`; nFile(j, clip.npath, ext === 'm4a' ? 'audio/mp4' : 'audio/' + ext, async () => clip.blob); return clip.npath;
+}
+function nVoice(j, clip, path, designId) { if (clip && path) nRpc(j, 'add_voice_note', { p_design: designId, p_path: path, p_ms: clip.ms, p_wave: clip.wave, p_for_printer: true }, { once: true, soft: true }); }
+// Prepares the files (for this part the app has to stay open), then hands the whole job to the phone.
+// Answers false when the phone could not take it: the page then uploads by itself.
+async function nSend(btn, j, release) {
+  let taken = true;
+  await upRun(btn, j.files.length, async (job) => {
+    for (let i = 0; i < j.files.length; i++) {
+      const f = j.files[i]; if (f.sent) continue;
+      job.tick(i, `Preparing ${j.title}... ${Math.round(100 * i / j.files.length)}%`);
+      let ok = false; const data = await b64(await f.make()); try { ok = Android.upFile(j.id, f.name, data) === true; } catch (e) { ok = false; }
+      if (!ok) { if (i === 0) { taken = false; return; } throw new Error('The phone could not keep the photos for uploading. Free some space on the phone and try again.'); }
+      f.sent = true;
+    }
+    job.tick(j.files.length, 'Starting the upload...');
+    let s = (await sb.auth.getSession()).data.session;
+    if (s && s.expires_at && s.expires_at * 1000 - Date.now() < 30 * 60000) { try { const r = await sb.auth.refreshSession(); if (r.data && r.data.session) s = r.data.session; } catch (e) { } }   // as much time left on the login as possible
+    if (!s) throw new Error('Please log in again.');
+    let started = false; try { started = Android.upStart(JSON.stringify({ id: j.id, uid: S.me.id, title: j.title, kind: j.kind, meta: j.meta, url: CFG.url, key: CFG.key, token: s.access_token, steps: j.steps })) === true; } catch (e) { started = false; }
+    if (!started) throw new Error('The phone could not start the upload. Try again.');
+  }, release);
+  if (taken) nupPoll();
+  return taken;
+}
+const HANDED = 'Uploading in the background. You can close the app.';
+// how far the phone is: asked every second and a half while it has something to do
+function nupPoll() {
+  clearTimeout(NUP.t); if (!NUPOK() || !S.me) { NUP.jobs = []; return; }
+  let list = []; try { list = JSON.parse(Android.upState() || '[]'); } catch (e) { list = []; }
+  list = list.filter((x) => !x.uid || x.uid === S.me.id);
+  list.filter((x) => x.state === 'done').forEach((x) => { try { Android.upForget(x.id); } catch (e) { } nupDone(x); });
+  NUP.jobs = list.filter((x) => x.state !== 'done'); upDraw();
+  if (NUP.jobs.some((x) => x.state === 'token') || (NUP.jobs.length && Date.now() - NUP.tokenAt > 600000)) nupToken();
+  if (NUP.jobs.length) NUP.t = setTimeout(nupPoll, 1500);
+}
+// the phone uses the login of the screens; a job that waited for a fresh one carries on when it gets it
+async function nupToken() { if (!NUPOK() || !S.me) return; NUP.tokenAt = Date.now(); try { const s = (await sb.auth.getSession()).data.session; if (s) Android.upToken(S.me.id, s.access_token); } catch (e) { } }
+function nupDone(x) {
+  toast(`${x.title} uploaded.${x.warn ? ' The voice note did not upload: record it again.' : ''}`, !!x.warn);
+  if (x.kind === 'color' && x.result) { try { const r = JSON.parse(x.result); if (r.paths && r.paths.length) sb.storage.from('media').remove(r.paths).catch(() => { }); } catch (e) { } }   // the photos this colour replaced
+  refreshMe(); if (!isPrinter()) loadLookups().catch(() => { });
+  if (current === 'design' && x.meta && typeof D !== 'undefined' && D && x.meta.design === D.id && $('#sheet').hidden && $('#viewer').hidden) route(); else upLanded();
+}
+ACT.nupRetry = (el) => { try { Android.upRetry(el.dataset.id); } catch (e) { } nupToken(); nupPoll(); };
+ACT.nupDropAsk = (el) => sheet(`<h2>Drop this upload?</h2><p class="mute">What is already saved stays. The rest of it is not sent, and you would have to add those photos again.</p><button class="btn red full" data-act="nupDrop" data-id="${esc(el.dataset.id)}">Drop the upload</button><button class="btn line full" style="margin-top:8px" data-act="closeSheet">Keep it</button>`);
+ACT.nupDrop = (el) => { try { Android.upForget(el.dataset.id); } catch (e) { } closeSheet(); toast('Upload dropped.'); nupPoll(); };
+
 // after an upload that finished while the user was elsewhere: show the new things if a list is on screen and nothing is open
 function upLanded() {
-  if (!S.me || !['library', 'mine', 'approvals', 'market', 'gallery', 'noseries', 'todo'].includes(current)) return;
+  if (!S.me || !['library', 'mine', 'approvals', 'market', 'gallery', 'noseries', 'todo', 'dispatch'].includes(current)) return;
   if (!$('#sheet').hidden || !$('#viewer').hidden || TICK) return;
   const y = window.scrollY; route().then(() => window.scrollTo(0, y));
 }
@@ -187,7 +257,7 @@ async function boot() {
     const el = e.target.closest('[data-act]'); if (!el) { if (e.target.id === 'sheet') closeSheet(); return; }
     const fn = ACT[el.dataset.act]; if (fn) { e.preventDefault(); fn(el, e); }
   });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { upKick(); if (S.me) refreshMe(); checkBuild(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { upKick(); if (S.me) { refreshMe(); nupToken(); nupPoll(); } checkBuild(); } });
   window.addEventListener('online', upKick);
   window.addEventListener('beforeunload', (e) => { if (upBusy() && !window.Android) { e.preventDefault(); e.returnValue = ''; } });   // a browser asks before closing the page in the middle of an upload
   setInterval(() => { if (!document.hidden && S.me) refreshMe(); }, 90000);
@@ -296,7 +366,7 @@ async function enter() {
   const want = (shared && canAdd()) ? '#/add' : (shared && canMarket() ? '#/market' : (pushRoute || ((!location.hash || location.hash === '#/') ? home() : location.hash))); pushRoute = null;
   if (location.hash !== want) location.hash = want; else await route();
   if (shared && !canAdd() && canMarket()) setTimeout(() => sharedToMarket(shared), 400);
-  upDraw(); pushStart();
+  upDraw(); pushStart(); nupToken(); nupPoll();
 }
 async function loadLookups() {
   const [s, p, b, g] = await Promise.all([rpc('list_series'), rpc('list_printers'), rpc('list_bosses'), rpc('get_settings')]); S.series = s; S.printers = p; S.bosses = b; S.settings = g || {};
