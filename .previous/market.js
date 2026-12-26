@@ -473,7 +473,7 @@ ACT.dispSheet = () => {
   DSH = DSH || { lot: '' }; DCUR = DSH;
   sheet(`<h2>New dispatch</h2><label class="f">Lot number<input id="ds_lot" maxlength="20" autocomplete="off" autocapitalize="characters" placeholder="for example 245" value="${esc(DSH.lot || '')}"></label>
     <div class="flab">Photos of the colour matchings <span class="small mute">(add the ones you are sending)</span></div><div class="dslots" id="ds_slots">${dispSlots()}</div>
-    <p class="small mute" style="margin-top:10px">One lot is one design. A lot number can be entered only once. You can delete an entry for 2 hours after sending it.</p>
+    <p class="small mute" style="margin-top:10px">One lot is one design. A lot number can be entered only once. ${SRV() >= 19 ? 'You can change or delete an entry for 2 hours after sending it.' : 'You can delete an entry for 2 hours after sending it.'}</p>
     <button class="btn full" data-act="dispSend">Send</button>`);
   $('#ds_lot').oninput = (e) => { DSH.lot = e.target.value; };
 };

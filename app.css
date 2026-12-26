@@ -429,3 +429,18 @@ html[lang="hi"] .tabs a, html[lang="pa"] .tabs a { line-height: 1.35; }
 
 /* ------------------------------------------------------------------ less movement for phones set that way */
 @media (prefers-reduced-motion: reduce) { #sheet, #sheet .box, #toast, .btn, .fab, #drawer, #drawer nav, #view.enter > *, #view.enter .grid > *, #view.enter .mgrid > *, #view.enter .list > *, #view.enter .dcard, .tabs a.on.new svg { animation: none !important; transition: none; } html.fx img { opacity: 1 !important; transition: none !important; } }
+
+/* 2.2: ticking several designs of a batch */
+.card.batch a.mini { position: relative; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.card.batch a.mini img { -webkit-touch-callout: none; -webkit-user-drag: none; user-select: none; }
+.minis .mini .tk { position: absolute; top: 5px; left: 5px; width: 30px; height: 30px; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.34); color: #fff; font-size: 15px; font-weight: 700; line-height: 26px; text-align: center; }
+.minis .mini.picked { outline: 3px solid var(--navy); outline-offset: -3px; } .minis .mini.picked .tk { background: var(--navy); }
+.bselrow { align-items: center; margin: 4px 0 10px; } .bacts { gap: 8px; flex-wrap: wrap; } .bacts .btn { flex: 1 1 auto; padding-left: 10px; padding-right: 10px; font-size: 14.5px; }
+.bpick { position: absolute; z-index: 4; margin: 12px 0 0 12px; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px 6px 8px; border: 0; border-radius: 999px; background: rgba(255,255,255,.94); box-shadow: var(--sh2); color: var(--ink); font-weight: 700; font-size: 16px; }
+.bpick i { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--mute); display: grid; place-items: center; font-style: normal; font-size: 15px; color: #fff; }
+.bpick.on i { background: var(--ink); border-color: var(--ink); }
+.bbar { position: fixed; z-index: 6; left: 12px; right: 12px; bottom: calc(12px + var(--safe-b, 0px)); display: flex; flex-direction: column; gap: 8px; background: #fff; padding: 10px 12px 12px; border-radius: var(--r3); box-shadow: 0 6px 24px rgba(20,27,39,.22); }
+.bbar > b { font-size: 15px; }
+#app:has(.bbar) #view { padding-bottom: calc(140px + var(--safe-b, 0px)); }
+@media (min-width: 720px) { .bbar { left: 50%; right: auto; transform: translateX(-50%); width: 560px; } }
+.card.batch .ball { margin-top: 8px; } .bselrow { gap: 8px; }

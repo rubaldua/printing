@@ -103,7 +103,7 @@ function drawDesign(view) {
   const shown = cur || pend || last; d._shown = shown; d._pend = pend; d._cur = cur;
   const col = DV ? d.colors.find((c) => c.id === DV) : null; if (DV && !col) DV = null;
   const photos = stripPhotos(), many = photos.length > 1;
-  let h = qNav(d) + `<div class="strip ${many ? 'many' : ''}">${photos.map((p, i) => `<div class="shot" data-act="view" data-i="${i}">${img(p.path)}<span class="lab">${AREAS[p.area] || ''}${many ? ` \u00B7 ${i + 1}/${photos.length}` : ''}</span></div>`).join('')}</div>`;
+  let h = qNav(d) + bCircle(d) + `<div class="strip ${many ? 'many' : ''}">${photos.map((p, i) => `<div class="shot" data-act="view" data-i="${i}">${img(p.path)}<span class="lab">${AREAS[p.area] || ''}${many ? ` \u00B7 ${i + 1}/${photos.length}` : ''}</span></div>`).join('')}</div>`;
 
   // colour matchings: Color 1 is the approved sample, the others are added after approval
   const canColor = d.status === 'approved' && canAdd();
@@ -117,10 +117,11 @@ function drawDesign(view) {
     if (col.status !== 'approved' && isMgr()) b.push('<button class="btn line" data-act="colorDo" data-k="remove">Not selected</button>');
     if (col.status === 'approved' && isMgr()) b.push('<button class="btn line small" data-act="colorRemove">Remove this colour</button>');
     if (col.status === 'sent_back' && canAdd()) b.push(`<a class="btn" href="#/color/${d.id}/${col.id}">Upload this colour again</a>`);
+    if (canChange(col)) b.push(`<a class="btn line" href="#/color/${d.id}/${col.id}">Edit</a>`, '<button class="btn line" data-act="peBackColor">Take back</button>');
     h += `<div class="card"><div class="row"><h3 class="grow" style="margin:0">Color ${d.colors.indexOf(col) + 2}</h3><span class="pill ${col.status}">${CS[col.status]}</span></div>
       ${col.status === 'sent_back' && col.review_note ? `<div class="banner bad small" style="margin:10px 0 0"><b>Sent back</b>${esc(col.review_note)}</div>` : ''}
       ${col.note ? `<div class="small" style="margin-top:8px">Note: ${esc(col.note)}</div>` : ''}
-      <div class="small mute" style="margin-top:6px">${col.by ? esc(col.by) + ' \u00B7 ' : ''}${fdate(col.created_at)}</div>
+      <div class="small mute" style="margin-top:6px">${col.by ? esc(col.by) + ' \u00B7 ' : ''}${fdate(col.created_at)}${col.edited_at ? ' \u00B7 edited ' + ftime(col.edited_at) : ''}</div>
       ${col.status === 'approved' && col.reviewed_by ? `<div class="small mute">Approved by ${esc(col.reviewed_by)}${col.reviewed_at ? ' \u00B7 ' + ftime(col.reviewed_at) : ''}</div>` : ''}
       ${b.length ? `<div class="row wrap" style="margin-top:10px">${b.join('')}</div>` : ''}</div>`;
   }
@@ -132,9 +133,9 @@ function drawDesign(view) {
   } else if (d.status === 'archived') {
     h += `<div class="banner info"><b>Not selected</b>${esc(last.review_note || 'This design was shown but not selected.')}${isMgr() ? `<br><br><button class="btn small" data-act="selectArchived">Select it for a series</button>` : ''}</div>`;
   } else if (d.status === 'pending' && !isMgr()) {
-    h += `<div class="banner warn"><b>Waiting for approval</b>The owner will approve it or send it back.</div>`;
+    h += `<div class="banner warn"><b>Waiting for approval</b>The owner will approve it or send it back.${peMark(pend)}${peButtons(pend)}</div>`;
   } else if (d.status === 'approved' && pend && !isMgr()) {
-    h += `<div class="banner warn"><b>New version waiting</b>A replacement has been sent for approval. Until then this one stays.</div>`;
+    h += `<div class="banner warn"><b>New version waiting</b>A replacement has been sent for approval. Until then this one stays.${peMark(pend)}${peButtons(pend)}</div>`;
   } else if (d.status === 'approved' && isPrinter() && d.series) {
     h += `<div class="banner good"><b>Approved for ${esc(d.series)}</b></div>`;
   }
@@ -145,7 +146,7 @@ function drawDesign(view) {
     const selChip = isMgr()
       ? `<button type="button" class="selchip" data-act="selSheet">${d.selected ? face(d.selected) : '<span class="face none"><i>\u2013</i></span>'}<span><small>Selected by</small>${esc(d.selected ? d.selected.name : 'No one')}</span></button>`
       : (d.selected ? `<span class="selchip">${face(d.selected)}<span><small>Selected by</small>${esc(d.selected.name)}</span></span>` : '');
-    h += `<div class="card" id="review"><div class="row rhead"><h3 class="grow">${repl ? 'Replacement to approve' : 'New design to approve'}</h3>${selChip}</div>
+    h += `<div class="card" id="review"><div class="row rhead"><h3 class="grow">${repl ? 'Replacement to approve' : 'New design to approve'}</h3>${selChip}</div>${pend.edited_at ? `<div class="small mute" style="margin:-4px 0 8px">Edited ${ftime(pend.edited_at)}</div>` : ''}
       ${repl ? `<div class="small mute">New version from ${esc(pend.by || 'the printer')}. Tap a photo to see it.</div><div class="minis">${pend.photos.map((p, i) => `<button class="mini" data-act="view" data-v="${pend.id}" data-i="${i}">${img(p.thumb)}</button>`).join('')}</div>
         ${pend.total != null ? `<div class="small">Rate: <b>${money(pend.total)}</b>${cur.total != null ? ` (now ${money(cur.total)})` : ''}</div>${parts(pend)}` : ''}
         ${pend.changes_by ? `<div class="askedby">${face(pend.changes_by)}<span>Changes asked by ${esc(pend.changes_by.name)}</span></div>` : ''}` : ''}
@@ -206,7 +207,7 @@ function drawDesign(view) {
   if (d.activity.length) {
     h += `<details class="card"><summary class="bold">Activity (${d.activity.length})</summary><div class="log" style="margin-top:8px">${d.activity.map((a) => `<div><b>${esc(a.action)}</b>${a.detail ? ' \u00B7 ' + esc(a.detail) : ''}<br><span class="mute">${ftime(a.at)}${a.by ? ' \u00B7 ' + esc(a.by) : ''}</span></div>`).join('')}</div></details>`;
   }
-  view.innerHTML = h; hydrate(view);
+  view.innerHTML = h + bBar(d); hydrate(view);
   const rs = $('#r_series'); if (rs) { const upd = () => { const o = pend.total != null && overLimit(rs.value, pend.total); $('#r_exc').innerHTML = o ? `<div class="banner bad small">Rate ${money(pend.total)} is above the ${esc(o.name)} limit of ${money(o.rate_limit)}. It will be marked as an exception.</div>` : ''; }; rs.onchange = upd; upd(); }
   barSetup('card');
 }
@@ -233,10 +234,10 @@ ACT.approve = (btn) => busy(btn, async () => {
 // Send back (a waiting design, the approved design, or a colour): who asked, and what to change in writing or as a voice note
 const SB = { kind: 'version', id: null, voiced: false };
 const settle = () => new Promise((r) => setTimeout(r, 90));   // lets a closing sheet finish before the page moves on
-function openSendBack(kind, id, title, hint) {
-  barReset('sheet'); SB.kind = kind; SB.id = id; SB.voiced = false;
+function openSendBack(kind, id, title, hint) {   // kind: 'version', 'color', or 'many' (id is then the list of ticked designs)
+  barReset('sheet'); SB.kind = kind; SB.id = id; SB.voiced = false; SB.sent = new Set();
   sheet(`<h2>${title}</h2>${hint ? `<p class="mute small">${hint}</p>` : ''}
-    ${kind === 'version' ? `<div class="small mute" style="margin-bottom:6px">Who asked for the changes?</div>${facePicker('sb_boss', 'me')}` : ''}
+    ${kind !== 'color' ? `<div class="small mute" style="margin-bottom:6px">Who asked for the changes?</div>${facePicker('sb_boss', 'me')}` : ''}
     <label class="f" style="margin-top:12px">What should be changed?<textarea id="sb_note" placeholder="Write it here, or record a voice note below"></textarea></label>
     ${barHtml('sheet', 'attach')}<button class="btn amber full" style="margin-top:14px" data-act="sendBackGo">Send back</button>`);
   barSetup('sheet'); hydrate($('#sheet'));
@@ -246,12 +247,14 @@ ACT.askChanges = () => openSendBack('version', D.current_version_id, 'Ask for ch
 ACT.colorBack = () => openSendBack('color', DV, 'Send this colour back');
 window.onSheetClose = () => { if (R.owner === 'sheet' && R.state !== 'idle') recStop(false); if (PV.bar === 'sheet' && PV.audio) PV.audio.pause(); };
 ACT.sendBackGo = (btn) => busy(btn, async () => {
-  const boss = SB.kind === 'version' ? faceVal('sb_boss') : null, text = val('sb_note'), clip = barClip('sheet');
-  if (SB.kind === 'version' && !boss) throw new Error('Choose who asked for the changes.');
+  const boss = SB.kind !== 'color' ? faceVal('sb_boss') : null, text = val('sb_note'), clip = barClip('sheet');
+  if (SB.kind !== 'color' && !boss) throw new Error('Choose who asked for the changes.');
   if (R.state !== 'idle') throw new Error('Finish the recording first.');
   if (!text && !clip && !SB.voiced) throw new Error('Write what should be changed, or record a voice note.');
-  if (clip) { await uploadClip(clip, D.id, true); SB.voiced = true; barClear('sheet'); }
+  if (clip && SB.kind === 'many') { for (const id of SB.id) { if (SB.sent.has(id)) continue; await uploadClip(Object.assign({}, clip, { path: null }), id, true); SB.sent.add(id); } SB.voiced = true; barClear('sheet'); }   // each design gets its own copy of the note; a second try does not send it twice
+  else if (clip) { await uploadClip(clip, D.id, true); SB.voiced = true; barClear('sheet'); }
   const note = text || 'See the voice note.';
+  if (SB.kind === 'many') { const r = await rpc('review_many', { p_designs: SB.id, p_action: 'send_back', p_series: null, p_later: false, p_note: note, p_boss: boss }); return bFinish(r.done + ' sent back'); }
   if (SB.kind === 'version') await rpc('review_version', { p_version: SB.id, p_action: 'send_back', p_series: null, p_note: note, p_boss: boss });
   else await rpc('review_color', { p_color: SB.id, p_action: 'send_back', p_note: note });
   closeSheet(); await settle(); toast('Sent back'); await loadLookups(); await afterDecision();
@@ -266,6 +269,7 @@ function qGo(i) { const id = QUEUE && QUEUE.ids[i]; if (!id || (D && id === D.id
 ACT.qStep = (el) => { if (D && qOn(D.id)) qGo(QUEUE.ids.indexOf(D.id) + (+el.dataset.d)); };
 function qAdvance() {
   const i = QUEUE.ids.indexOf(D.id); if (i >= 0) QUEUE.ids.splice(i, 1);
+  if (BSEL) BSEL.ids.delete(D.id);   // decided by itself: no longer among the ticked
   if (!QUEUE.ids.length) { QUEUE = null; history.replaceState(null, '', '#/approvals'); route(); return; }
   qGo(Math.min(Math.max(i, 0), QUEUE.ids.length - 1));
 }
@@ -277,6 +281,113 @@ async function afterDecision() {
   if (pv || pc) { D = d; DV = !pv && pc ? pc.id : (DV && d.colors.some((c) => c.id === DV) ? DV : null); if (current === 'design') drawDesign($('#view')); return; }
   qAdvance();
 }
+// Several designs of a batch decided together (owner, boss). On an opened design a circle at the top left ticks it, and swiping goes on.
+const bCan = (d) => isMgr() && SRV() >= 21 && !!d.batch_id && d.status === 'pending' && !!d._pend && qOn(d.id);
+const bOn = (d) => !!(BSEL && BSEL.batch === d.batch_id && BSEL.ids.has(d.id));
+const bCircle = (d) => (bCan(d) ? `<button type="button" class="bpick${bOn(d) ? ' on' : ''}" data-act="bPick" aria-label="Tick this design"><i>${bOn(d) ? '\u2713' : ''}</i><span>${BSEL && BSEL.batch === d.batch_id ? BSEL.ids.size : 0}</span></button>` : '');
+const bBar = (d) => { const n = bCan(d) && BSEL && BSEL.batch === d.batch_id ? BSEL.ids.size : 0; return n ? `<div class="bbar"><b>${n} selected</b><div class="row bacts"><button class="btn green" data-act="bApprove">Approve</button><button class="btn amber soft" data-act="bBack">Send back</button><button class="btn line" data-act="bReject">Not selected</button></div></div>` : ''; };
+const bBarDraw = () => { const old = $('.bbar'); if (old) old.remove(); if (current === 'design' && D) { const h = bBar(D); if (h) $('#view').insertAdjacentHTML('beforeend', h); } };
+ACT.bPick = (el) => {
+  const d = D; if (!d || !bCan(d)) return;
+  if (!BSEL || BSEL.batch !== d.batch_id) BSEL = { batch: d.batch_id, ids: new Set() };
+  const on = !BSEL.ids.has(d.id); if (on) BSEL.ids.add(d.id); else BSEL.ids.delete(d.id);
+  el.classList.toggle('on', on); $('i', el).textContent = on ? '\u2713' : ''; $('span', el).textContent = BSEL.ids.size; buzz(10); bBarDraw();
+};
+const bIds = () => (BSEL ? [...BSEL.ids] : []);
+async function bFinish(msg) {   // after a decision on the ticked designs: back to Approvals with nothing ticked
+  closeSheet(); await settle(); toast(msg); BSEL = null; await loadLookups(); refreshMe();
+  if (current === 'approvals') { tickOff(); return bRedraw(); }
+  TICK = null; history.back();
+}
+ACT.bApprove = (btn) => {
+  const ids = bIds(); if (!ids.length) return; const box = BSEL && $('#bs_' + BSEL.batch);
+  if (box && current === 'approvals') return busy(btn, async () => { const s = box.value; const r = await rpc('review_many', { p_designs: ids, p_action: 'approve', p_series: s || null, p_later: !s, p_note: null, p_boss: null }); await bFinish(r.done + (s ? ' approved' : ' approved. Series pending.')); });
+  const pre = (QUEUE && BSEL && QUEUE.series[BSEL.batch]) || (D && D.series_id) || '';
+  sheet(`<h2>Approve ${ids.length} ${ids.length === 1 ? 'design' : 'designs'}</h2><label class="f">Series for the ticked ones<select id="ba_series">${seriesOptions(pre, 'Decide later (series pending)')}</select></label><button class="btn green full" data-act="bApproveGo">Approve</button>`);
+};
+ACT.bApproveGo = (btn) => busy(btn, async () => { const s = val('ba_series'); const r = await rpc('review_many', { p_designs: bIds(), p_action: 'approve', p_series: s || null, p_later: !s, p_note: null, p_boss: null }); await bFinish(r.done + (s ? ' approved' : ' approved. Series pending.')); });
+ACT.bBack = () => { const ids = bIds(); if (ids.length) openSendBack('many', ids, `Send back ${ids.length} ${ids.length === 1 ? 'design' : 'designs'}`, 'What you write or say here goes to every ticked design.'); };
+ACT.bReject = () => { const ids = bIds(); if (ids.length) sheet(`<h2>Not selected</h2><p class="mute">The ${ids.length} ticked ${ids.length === 1 ? 'design goes' : 'designs go'} to the Archive. You can select them later.</p><label class="f">Reason (optional)<textarea id="br_note"></textarea></label><button class="btn full" data-act="bRejectGo">Mark as not selected</button>`); };
+ACT.bRejectGo = (btn) => busy(btn, async () => { const r = await rpc('review_many', { p_designs: bIds(), p_action: 'reject', p_series: null, p_later: false, p_note: val('br_note') || null, p_boss: null }); await bFinish(r.done + ' marked as not selected'); });
+
+// A waiting upload can be changed or taken back by its printing company, or by the login that sent it (server build 21)
+const canChange = (x) => SRV() >= 21 && canAdd() && !!x && x.status === 'pending' && (isPrinter() || !!x.mine);
+const peMark = (x) => (x && x.edited_at ? `<div class="small" style="margin-top:4px">Edited ${ftime(x.edited_at)}</div>` : '');
+const peButtons = (x) => (canChange(x) ? '<div class="row" style="margin-top:10px;gap:8px"><button class="btn small" data-act="peEdit">Edit</button><button class="btn small line" data-act="peBack">Take back</button></div>' : '');
+let PE = null;   // the waiting version being changed: items are { area, keep: { path, thumb_path } } for a photo it has, { area, p } for a new one
+const peTiles = () => PE.items.map((x, i) => `<div class="dslot has">${x.keep ? img(x.keep.thumb_path) : `<img src="${x.p.url}" alt="">`}<span role="button" data-act="peArea" data-i="${i}">${AREAS[x.area] || 'Front'}</span><button type="button" class="x" data-act="peDrop" data-i="${i}" aria-label="Remove">\u2715</button></div>`).join('')
+  + (PE.items.length < 12 ? '<button type="button" class="dslot" data-act="pePick"><b>+</b><span>Add photos</span></button>' : '');
+const peDraw = () => { const el = $('#pe_ph'); if (el) { el.innerHTML = peTiles(); hydrate(el); } };
+ACT.peEdit = () => {
+  const d = D, v = d && d._pend; if (!canChange(v)) return;
+  const first = !d.current_version_id && d.versions.length === 1, staff = !isPrinter(), ser = first && (staff ? S.series.filter((s) => s.active || s.id === d.series_id) : (S.pseries || []));
+  PE = { id: d.id, code: d.code, first, items: v.photos.map((p) => ({ area: p.area, keep: { path: p.path, thumb_path: p.thumb } })) };
+  const rv = (k) => (v[k] != null ? v[k] : ''), anyPart = ['front', 'back', 'arms', 'lower'].some((k) => v[k] != null);
+  sheet(`<h2>Change ${esc(d.code)}</h2><p class="small mute">It is still waiting for approval, so you can correct it. Nobody is notified again.</p>
+    <div class="flab">Photos <span class="small mute">(tap the name on a photo to change it)</span></div><div class="dslots" id="pe_ph"></div>
+    ${first && ser.length ? `<label class="f" style="margin-top:12px">Series${staff ? '' : ' <span class="small mute">(optional)</span>'}<select id="pe_series">${opt('', staff ? 'Decide later (series pending)' : 'Not sure, Dua Garments will decide', !d.series_id)}${ser.map((x) => opt(x.id, x.name, x.id === d.series_id)).join('')}</select></label>` : ''}
+    ${first ? `<div class="small mute" style="margin:12px 0 6px">Selected by</div>${facePicker('pe_boss', d.selected && d.selected.id, 'No one')}` : ''}
+    <h3 style="margin-top:14px">Rate per piece <span class="small mute" style="font-weight:400">(optional)</span></h3>
+    <div class="rates">${[['front', 'Front'], ['back', 'Back'], ['arms', 'Arms'], ['lower', 'Lower']].map(([k, l]) => `<label class="f">${l}<input id="pe_${k}" inputmode="decimal" value="${rv(k)}"></label>`).join('')}</div>
+    <div class="total"><span class="bold">Total</span><input id="pe_total" inputmode="decimal" value="${v.total != null ? v.total : ''}" ${anyPart ? 'readonly' : ''} placeholder="-"></div>
+    <label class="f">Note (optional)<textarea id="pe_note">${esc(v.note || '')}</textarea></label>
+    <button class="btn full" data-act="peSave">Save</button>`);
+  const recalc = () => { const vals = ['front', 'back', 'arms', 'lower'].map((k) => val('pe_' + k)), any = vals.some((x) => x !== ''), tot = $('#pe_total'); if (any) { tot.readOnly = true; const sum = vals.reduce((s, x) => s + (parseFloat(x) || 0), 0); tot.value = sum ? String(Math.round(sum * 100) / 100) : ''; } else tot.readOnly = false; };
+  $$('#sheet .rates input').forEach((i) => { i.oninput = recalc; });
+  peDraw(); hydrate($('#sheet'));
+};
+ACT.peArea = (el) => { const x = PE && PE.items[+el.dataset.i]; if (!x) return; const k = Object.keys(AREAS); x.area = k[(k.indexOf(x.area) + 1) % k.length]; el.textContent = AREAS[x.area]; };
+ACT.peDrop = (el) => { if (!PE) return; if (PE.items.length < 2) return toast('Keep at least one photo.', true); const x = PE.items.splice(+el.dataset.i, 1)[0]; if (x && x.p) dispFree(x.p); peDraw(); };
+ACT.pePick = () => {
+  let inp = $('#pepick'); if (!inp) { inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.id = 'pepick'; inp.hidden = true; document.body.appendChild(inp); }
+  inp.onchange = async () => {
+    const st = PE, room = st ? 12 - st.items.length : 0, shots = await filesToShots([...inp.files].slice(0, Math.max(room, 0))); inp.value = '';
+    if (!st || st !== PE) { shots.forEach(dispFree); return; } if (!shots.length) return toast('Could not open this photo.', true);
+    shots.forEach((p) => st.items.push({ area: 'front', p })); peDraw();
+  };
+  inp.click();
+};
+ACT.peSave = (btn) => busy(btn, async () => {
+  const st = PE; if (!st) return; const items = st.items.slice(); if (!items.length) throw new Error('Keep at least one photo.');
+  const rates = {}; ['front', 'back', 'arms', 'lower', 'total'].forEach((k) => { const x = val('pe_' + k); if (x !== '') rates[k] = x; });
+  if (Object.values(rates).some((x) => isNaN(parseFloat(x)) || !/^\d+(\.\d+)?$/.test(String(x).trim()))) throw new Error('Rates must be numbers only.');
+  const details = st.first ? Object.assign({ boss: faceVal('pe_boss') || '' }, $('#pe_series') ? { series: val('pe_series') || '' } : {}) : null, note = val('pe_note') || null;
+  const fresh = items.filter((x) => !x.keep), total = fresh.length, kept = (x) => ({ area: x.area, path: x.keep.path, thumb_path: x.keep.thumb_path });
+  const args = (photos) => ({ p_design: st.id, p_rates: rates, p_note: note, p_photos: photos, p_details: details });
+  const clean = (r) => { if (r && r.paths && r.paths.length) sb.storage.from('media').remove(r.paths).catch(() => { }); };   // the files this version no longer uses
+  const done = async (msg) => { fresh.forEach((x) => dispFree(x.p)); if (PE === st) PE = null; const here = document.contains(btn); toast(msg); if (here) { closeSheet(); await settle(); } if (current === 'design' && D && D.id === st.id && $('#sheet').hidden) await reloadDesign(); };
+  if (!total) { clean(await rpc('pending_edit', args(items.map(kept)))); return done('Saved'); }
+  if (NUPOK()) {   // the Android app takes the job and finishes it with the app closed
+    const j = nJob(`Change of ${st.code}`, 'version', { design: st.id }), photos = items.map((x) => { if (x.keep) return kept(x); const ph = nShot(j, x.p); return { area: x.area, path: ph.path, thumb_path: ph.thumb_path }; });
+    nRpc(j, 'pending_edit', args(photos));
+    let took = false; try { took = await nSend(btn, j, () => { }); } finally { if (document.contains(btn)) btn.textContent = 'Save'; }
+    if (took) return done(HANDED);
+  }
+  try {
+    await upRun(btn, total, async (job) => {
+      const up = new Map();
+      for (let i = 0; i < total; i++) { job.tick(i, `Uploading photo ${i + 1} of ${total}...`); up.set(fresh[i], await uploadShot(fresh[i].p)); }
+      job.tick(total, 'Saving...');
+      clean(await within(UP.limit.save, rpc('pending_edit', args(items.map((x) => (x.keep ? kept(x) : { area: x.area, path: up.get(x).path, thumb_path: up.get(x).thumb_path }))))));
+    }, () => { });
+  } finally { if (document.contains(btn)) btn.textContent = 'Save'; }
+  await done('Saved');
+});
+// take it back: a new design goes altogether; a corrected upload, a replacement or a colour only drops what was waiting
+const peBackSheet = (what, act) => sheet(`<h2>Take it back?</h2><p class="mute">${what}</p><div class="row" style="gap:8px"><button class="btn line grow" data-act="closeSheet">Keep it</button><button class="btn red grow" data-act="${act}">Take back</button></div>`);
+ACT.peBack = () => { const d = D; if (!d || !canChange(d._pend)) return; peBackSheet(!d.current_version_id && d.versions.length === 1 ? 'The design and its photos are removed. Nobody at Dua Garments will see it any more. You can send it again later.' : 'Only the upload that is waiting is removed. The design goes back to how it was before.', 'peBackGo'); };
+ACT.peBackColor = () => peBackSheet('This colour and its photos are removed. You can add it again later.', 'peBackColorGo');
+const peBackDo = async (color) => {
+  const d = D, r = await rpc('pending_takeback', { p_design: d.id, p_color: color || null });
+  if (r.paths && r.paths.length) sb.storage.from('media').remove(r.paths).catch(() => { });
+  closeSheet(); await settle(); toast('Taken back.'); refreshMe();
+  if (r.deleted) { history.replaceState(null, '', isPrinter() ? '#/mine' : home()); return route(); }
+  if (color) DV = null;
+  await reloadDesign();
+};
+ACT.peBackGo = (btn) => busy(btn, () => peBackDo(null));
+ACT.peBackColorGo = (btn) => busy(btn, () => peBackDo(DV));
+
 // Move to Dispatch (owner, boss): a printer sent a lot's colour photos for approval instead of entering them in Dispatch
 let MV = null;
 const mvDraw = () => { const el = $('#mv_ph'); if (el) { el.innerHTML = MV.photos.map((p, i) => `<div role="button" tabindex="0" class="dslot pick${p.color ? ' on' : ''}" data-act="mvPick" data-i="${i}">${img(p.thumb)}<span>${p.color ? 'Colour ' + p.color : 'Not used'}</span></div>`).join(''); hydrate(el); } };
@@ -749,10 +860,10 @@ PAGES.color = async (view, args, alive) => {
   resetAdd('color');
   const d = await rpc('get_design', { p_id: args[0] }); if (!alive()) return;
   const col = args[1] ? d.colors.find((c) => c.id === args[1]) : null;
-  if (d.status !== 'approved' || (args[1] && (!col || col.status !== 'sent_back'))) { toast('This colour cannot be added or changed now.', true); location.hash = '#/design/' + d.id; return; }
+  if (d.status !== 'approved' || (args[1] && (!col || !(col.status === 'sent_back' || canChange(col))))) { toast('This colour cannot be added or changed now.', true); location.hash = '#/design/' + d.id; return; }
   A.design = d; A.color = col;
-  setTop(col ? `Color ${d.colors.indexOf(col) + 2} again \u00B7 ${d.code}` : `Add colour \u00B7 ${d.code}`, true);
-  view.innerHTML = `${col && col.review_note ? `<div class="banner bad"><b>Sent back</b>${esc(col.review_note)}</div>` : `<div class="banner info"><b>Color ${d.colors.length + 2} of ${esc(d.code)}</b>Add the photos of this colour matching. It shows on the design after approval.</div>`}
+  setTop(col ? `${col.status === 'pending' ? 'Change Color' : 'Color'} ${d.colors.indexOf(col) + 2}${col.status === 'pending' ? '' : ' again'} \u00B7 ${d.code}` : `Add colour \u00B7 ${d.code}`, true);
+  view.innerHTML = `${col && col.status === 'pending' ? `<div class="banner info"><b>Change Color ${d.colors.indexOf(col) + 2} of ${esc(d.code)}</b>Add the photos of this colour again. They take the place of the ones you sent before.</div>` : col && col.review_note ? `<div class="banner bad"><b>Sent back</b>${esc(col.review_note)}</div>` : `<div class="banner info"><b>Color ${d.colors.length + 2} of ${esc(d.code)}</b>Add the photos of this colour matching. It shows on the design after approval.</div>`}
     ${photoCard('Add the front, back, arms and lower photos of this colour.')}
     <div class="card"><label class="f">Note (optional)<textarea id="a_note"></textarea></label>
     ${canVoice() ? `<div class="small mute">Voice note (optional)</div>${barHtml('add', 'attach')}<div style="height:10px"></div>` : ''}
