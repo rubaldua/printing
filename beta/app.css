@@ -199,6 +199,7 @@ body:has(#fab:not([hidden])) #toast { bottom: calc(var(--tabs-h) + 92px + var(--
 @keyframes toastin { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
 #viewer { position: fixed; inset: 0; z-index: 60; background: #000; touch-action: none; overflow: hidden; }
 #viewer img { position: absolute; left: 0; top: 0; transform-origin: 0 0; max-width: none; will-change: transform; }
+#viewer img.side { width: 100%; height: 100%; object-fit: contain; }
 #viewer .close { position: absolute; top: 10px; right: 10px; z-index: 2; width: 48px; height: 48px; border-radius: 50%; border: 0; background: rgba(255,255,255,.2); color: #fff; font-size: 22px; }
 #viewer .count { position: absolute; top: 22px; left: 16px; z-index: 2; color: #fff; font-size: 14.5px; font-weight: 600; background: rgba(0,0,0,.45); padding: 4px 12px; border-radius: 999px; }
 #viewer .nav { position: absolute; top: 50%; z-index: 2; width: 46px; height: 68px; margin-top: -34px; border: 0; background: rgba(255,255,255,.16); color: #fff; font-size: 26px; }
@@ -343,7 +344,14 @@ a.btn.soft, a.btn.line { color: var(--navy); } a.btn { color: #fff; }
 .binfx .drop { animation: dropin .7s ease-in forwards; } .binfx .bin { top: 8px; animation: lid .8s ease-in-out; transform-origin: 20% 30%; }
 
 /* ------------------------------------------------------------------ gallery by day, sample beside its market photo */
-.day { margin-bottom: 18px; } .day h3 { margin: 0 0 10px; font-size: 17px; font-weight: 700; }
+.day { margin-bottom: 14px; } .day h3 { margin: 0 0 10px; font-size: 17px; font-weight: 700; }
+/* 2.3: the date of a Dispatch day is a bar that stays in view and closes or opens the day */
+.dayhead { position: sticky; top: calc(var(--top-h) + var(--cap)); z-index: 6; width: 100%; display: flex; align-items: center; gap: 10px; min-height: 50px; margin: 0 0 10px; padding: 0 14px 0 16px; border: 0; border-radius: 14px; background: var(--navy); color: #fff; font: inherit; text-align: left; box-shadow: 0 4px 14px rgba(20,27,39,.16); }
+#app:has(#testbar) .dayhead { top: calc(var(--test-h) + var(--top-h) + var(--cap)); }
+.dayhead b { font-size: 16.5px; font-weight: 700; } .dayhead span { flex: 1; font-size: 14.5px; opacity: .82; }
+.dayhead i { width: 10px; height: 10px; margin: 0 6px 4px 0; border-right: 2.5px solid currentColor; border-bottom: 2.5px solid currentColor; transform: rotate(45deg); transition: transform .18s; }
+.day.shut .dayhead { margin-bottom: 0; background: var(--tint2); color: var(--navy); box-shadow: none; } .day.shut .dayhead i { transform: rotate(-45deg); margin-bottom: 0; }
+.day.shut { margin-bottom: 8px; }
 .mph, .mph img { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .mph .inset { position: absolute; right: 5px; bottom: 5px; width: 38%; aspect-ratio: 3/4; border-radius: 8px; overflow: hidden; border: 2px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.4); }
 .cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -444,3 +452,15 @@ html[lang="hi"] .tabs a, html[lang="pa"] .tabs a { line-height: 1.35; }
 #app:has(.bbar) #view { padding-bottom: calc(140px + var(--safe-b, 0px)); }
 @media (min-width: 720px) { .bbar { left: 50%; right: auto; transform: translateX(-50%); width: 560px; } }
 .card.batch .ball { margin-top: 8px; } .bselrow { gap: 8px; }
+/* 2.3: the stand-in photo of the neighbour while a page is swiped */
+#peek { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; background: var(--bg); pointer-events: none; will-change: transform; }
+#peek .pshot { position: absolute; border-radius: var(--r3); overflow: hidden; background: var(--stage); }
+#peek .pshot img { width: 100%; height: 100%; object-fit: contain; }
+#peek.out { transition: opacity .2s; opacity: 0; }
+/* 2.3: ticking several designs in the Library */
+#g .tile { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } #g .tile img { -webkit-user-drag: none; }
+.grid.picking .tile::after { content: ''; position: absolute; top: 8px; left: 8px; width: 30px; height: 30px; box-sizing: border-box; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.34); color: #fff; font-size: 15px; font-weight: 700; line-height: 26px; text-align: center; }
+.grid.picking .tile.picked::after { content: '\2713'; background: var(--navy); }
+.grid.picking .tile.picked { outline: 3px solid var(--navy); outline-offset: -3px; }
+.bbar.lbar { bottom: calc(var(--tabs-h) + 12px + var(--safe-b, 0px)); }
+#app:has(.lbar) #view { padding-bottom: calc(var(--tabs-h) + 150px + var(--safe-b, 0px)); }

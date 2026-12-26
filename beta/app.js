@@ -7,6 +7,69 @@ const sb = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: tru
 const LOGIN_DOMAIN = '@dua-printing.local';
 const S = { me: null, series: [], printers: [], bosses: [], settings: {}, pendingShare: null, addSeries: null, addRequest: null };
 const PAGES = {}, ACT = {};
+// ---- a page that swipes to its neighbour (a design in Approvals, a market photo): the page moves with the finger and the
+// neighbour's photo comes in beside it; past a quarter of the screen, or on a flick, it lands and the neighbour opens
+const PSWIPE = {};   // page name -> { on(), peek(dir) -> { path } or null, go(dir) -> promise, skip: selector }
+let PSW = null, PEEK = null;
+const pswKids = () => [...$('#view').children].filter((c) => !c.classList.contains('bbar'));
+const pswMove = (x, ease) => pswKids().forEach((c) => { c.style.transition = ease ? 'transform .22s cubic-bezier(.2,.7,.2,1)' : ''; c.style.transform = x ? `translateX(${x}px)` : ''; });
+const pswStripFirst = (s, dir) => !!s.strip && s.strip.scrollWidth > s.strip.clientWidth + 4 && ((dir > 0 && s.sl + s.strip.clientWidth < s.strip.scrollWidth - 4) || (dir < 0 && s.sl > 4));   // several photos: the swipe first moves through them
+function pswPeek(s, dir) {   // the neighbour's photo, placed where its own page will show it
+  const nb = s.cfg.peek(dir); if (!nb) return null;
+  const top = $('.top').getBoundingClientRect().bottom, box = $('.strip .shot', $('#view')), r = box ? box.getBoundingClientRect() : null;
+  const el = document.createElement('div'); el.id = 'peek'; el.style.top = top + 'px';
+  el.innerHTML = `<div class="pshot" style="${r ? `left:${r.left}px;top:${Math.max(0, r.top + window.scrollY - top)}px;width:${r.width}px;height:${r.height}px` : 'left:16px;right:16px;top:60px;height:56vh'}"><img alt=""></div>`;
+  const im = $('img', el), u = nb.path && fresh(nb.path) ? links[nb.path].u : null;
+  if (u) im.src = u; else if (nb.path) linkFor([nb.path]).then(([x]) => { if (x && el.isConnected) im.src = x; }).catch(() => { });
+  document.body.appendChild(el); return el;
+}
+function pswDrop(pk) {   // the neighbour's page is drawn: its photo takes over, then the stand-in goes
+  const t0 = Date.now(), tick = () => {
+    const im = $('#view .strip .shot img');
+    if ((im && im.complete && im.naturalWidth) || Date.now() - t0 > 2500) { setTimeout(() => { pk.classList.add('out'); setTimeout(() => { pk.remove(); if (PEEK === pk) PEEK = null; }, 220); }, 260); return; }
+    setTimeout(tick, 60);
+  };
+  tick();
+}
+document.addEventListener('touchstart', (e) => {
+  PSW = null; const cfg = PSWIPE[current]; if (!cfg || PEEK || e.touches.length !== 1 || !cfg.on()) return;
+  if (!$('#sheet').hidden || !$('#viewer').hidden || $('.crop')) return;
+  if (e.target.closest(cfg.skip)) return;
+  const strip = e.target.closest('.strip');
+  PSW = { cfg, x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), strip, sl: strip ? strip.scrollLeft : 0, dir: 0, dx: 0 };
+}, { passive: true });
+document.addEventListener('touchmove', (e) => {
+  const s = PSW; if (!s) return; s.seen = true; if (s.dead || e.touches.length !== 1) return;
+  const t = e.touches[0], dx = t.clientX - s.x, dy = t.clientY - s.y, dir = dx < 0 ? 1 : -1;
+  if (!s.drag) {
+    if (Math.abs(dx) + Math.abs(dy) < 8) return;
+    if (Math.abs(dx) < Math.abs(dy) * 1.2 || !e.cancelable || pswStripFirst(s, dir)) { s.dead = true; return; }   // up and down is the page's own scrolling
+    s.drag = true; s.w = window.innerWidth;
+  }
+  if (e.cancelable) e.preventDefault();
+  if (dir !== s.dir) { if (PEEK) PEEK.remove(); s.dir = dir; PEEK = pswPeek(s, dir); }
+  const off = PEEK ? dx : dx / 3; s.dx = dx;   // no neighbour on that side: the page only gives a little
+  pswMove(off); if (PEEK) PEEK.style.transform = `translateX(${off + dir * s.w}px)`;
+}, { passive: false });
+const pswEnd = (e) => {
+  const s = PSW; PSW = null; if (!s) return;
+  if (!s.drag) {   // no movement was reported in between: decide from where the finger left
+    if (s.seen || e.type === 'touchcancel' || !s.cfg.on()) return;
+    const c = e.changedTouches[0], dx = c.clientX - s.x, dy = c.clientY - s.y, dir = dx < 0 ? 1 : -1;
+    if (Math.abs(dx) < 70 || Math.abs(dy) > 60 || Date.now() - s.t > 700 || pswStripFirst(s, dir)) return;
+    s.cfg.go(dir); return;
+  }
+  const dir = s.dir, pk = PEEK, far = Math.abs(s.dx) > s.w / 4 || (Date.now() - s.t < 300 && Math.abs(s.dx) > 40), ease = 'transform .22s cubic-bezier(.2,.7,.2,1)';
+  if (pk && far && e.type !== 'touchcancel' && s.cfg.on()) {
+    pswMove(-dir * s.w, true); pk.style.transition = ease; pk.style.transform = 'translateX(0px)';
+    setTimeout(async () => { try { await s.cfg.go(dir); } catch (x) { } pswDrop(pk); }, 230);
+  } else {
+    pswMove(0, true); if (pk) { pk.style.transition = ease; pk.style.transform = `translateX(${dir * s.w}px)`; }
+    setTimeout(() => { pswKids().forEach((c) => { c.style.transition = ''; }); if (pk) { pk.remove(); if (PEEK === pk) PEEK = null; } }, 230);
+  }
+};
+document.addEventListener('touchend', pswEnd, { passive: true });
+document.addEventListener('touchcancel', pswEnd, { passive: true });
 let BSEL = null;    // the designs of one batch ticked in Approvals: { batch, ids }; it lives on while a ticked design is opened and closed again
 let QUEUE = null;   // the designs waiting in Approvals, in order, while the owner goes through them one after another
 const qOn = (id) => !!(QUEUE && S.me && ['owner', 'boss'].includes(S.me.role) && QUEUE.ids.includes(id));
@@ -505,7 +568,8 @@ async function route() {
   if (history.state && history.state.tick && !TICK && !tickBack) { tickBack = true; history.back(); }   // a left-over step from ticking that is no longer on
   const parts = location.hash.replace(/^#\/?/, '').split('/'); const name = parts[0] || home().slice(2);
   const page = PAGES[name]; if (!page) { location.hash = home(); return; }
-  if (BSEL && name !== 'approvals' && name !== 'design') { BSEL = null; TICK = null; }   // the ticks of a batch end when Approvals is left for another page
+  if (BSEL && name !== 'approvals' && name !== 'design') { BSEL = null; TICK = null; }
+  if (LSEL && name !== 'library') { LSEL = null; TICK = null; }   // the ticks of the Library end when it is left   // the ticks of a batch end when Approvals is left for another page
   if (!['design', 'approvals', 'add', 'color'].includes(name)) QUEUE = null;
   if (typeof closeDrawer === 'function') closeDrawer();
   if (typeof MQ !== 'undefined' && !['mphoto', 'market', 'gallery', 'trips'].includes(name)) MQ = null;
@@ -547,7 +611,7 @@ async function grid(box, filters, emptyHtml, alive, o) {
     g.insertAdjacentHTML('beforeend', r.items.map((d) => tile(d, o)).join(''));
     offset += r.items.length; const old = $('.more', box); if (old) old.remove();
     if (offset < r.total) { box.insertAdjacentHTML('beforeend', `<button class="btn soft more">Show more (${r.total - offset})</button>`); $('.more', box).onclick = (e) => busy(e.target, load); }
-    hydrate(box);
+    hydrate(box); libPaint();
   };
   await load();
 }
@@ -564,13 +628,52 @@ function onSearch(fn) { const q = $('#q'); if (!q) return; let t; q.oninput = ()
 PAGES.library = async (view, _a, alive) => {
   setTop('Library');
   const st = PAGES.library.st || (PAGES.library.st = { series: null });
+  if (_a && _a[0] && S.series.some((s) => s.id === _a[0])) { st.series = _a[0]; history.replaceState(history.state, '', '#/library'); }   // opened from a notification about one series
   const chips = [`<button class="chip ${st.series ? '' : 'on'}" data-s="">All</button>`].concat(S.series.filter((s) => s.active).map((s) => `<button class="chip ${st.series === s.id ? 'on' : ''}" data-s="${s.id}">${esc(s.name)}</button>`));
   view.innerHTML = `${searchBox('Search by code, tag or printer')}<div class="chips">${chips.join('')}</div><div id="g"></div>`;
   const draw = () => grid($('#g'), () => ({ p_view: 'library', p_series: st.series, p_search: val('q') || null }),
     `<div class="empty"><b>No designs here yet</b>${canAdd() ? 'Tap "Add design" to add the first design.' : 'Approved designs will show here.'}</div>`, alive);
   chipRow(view, () => st.series || '', (v) => { st.series = v || null; draw(); });
   onSearch(draw); await draw();
+  if (LSEL) { libBar(); if (!TICK) tickOn(libCancel); }
 };
+// ---- ticking several designs in the Library (owner, boss) to use them in another series: hold a design, then tap others.
+// The ticks stay while the series chip or the search changes, so designs of different series can be gathered.
+let LSEL = null;
+const libCan = () => isMgr() && SRV() >= 22;
+const libId = (a) => (a.getAttribute('href') || '').split('/').pop();
+function libPaint() {
+  if (current !== 'library') return; const g = $('#g .grid'); if (!g) return;
+  g.classList.toggle('picking', !!LSEL); $$('a.tile', g).forEach((t) => t.classList.toggle('picked', !!LSEL && LSEL.has(libId(t))));
+}
+function libBar() {
+  let bar = $('#lbar'); if (!LSEL || current !== 'library') { if (bar) bar.remove(); return; }
+  if (!bar) { $('#view').insertAdjacentHTML('beforeend', '<div id="lbar" class="bbar lbar"></div>'); bar = $('#lbar'); }
+  const n = LSEL.size;
+  bar.innerHTML = `<div class="row" style="align-items:center"><b class="grow">${n} selected</b><button class="btn line small" data-act="libCancelBtn">Cancel</button></div><button class="btn full" data-act="libCopy" ${n ? '' : 'disabled'}>Use in another series</button>`;
+  $('#fab').hidden = true;
+}
+function libCancel() { LSEL = null; if (current === 'library') { libPaint(); libBar(); $('#fab').hidden = !canAdd(); } }
+function libOff() { if (!LSEL) return; libCancel(); tickOff(); }
+ACT.libCancelBtn = () => libOff();
+ACT.libCopy = () => { if (LSEL && LSEL.size) copyForm([...LSEL]); };
+function libOn(id) { LSEL = new Set([id]); libPaint(); libBar(); tickOn(libCancel); }
+let LLP = null;
+document.addEventListener('pointerdown', (e) => {
+  const a = e.target.closest && e.target.closest('#g a.tile'); if (!a || current !== 'library' || LSEL || !libCan()) return;
+  LLP = { x: e.clientX, y: e.clientY, t: setTimeout(() => { LLP = null; LPBLOCK = Date.now(); buzz(15); libOn(libId(a)); }, 480) };
+});
+const llpEnd = (e) => { if (LLP && (e.type !== 'pointermove' || Math.abs(e.clientX - LLP.x) + Math.abs(e.clientY - LLP.y) > 12)) { clearTimeout(LLP.t); LLP = null; } };
+['pointerup', 'pointercancel', 'pointermove'].forEach((t) => document.addEventListener(t, llpEnd));
+document.addEventListener('scroll', () => { if (LLP) { clearTimeout(LLP.t); LLP = null; } }, true);
+document.addEventListener('contextmenu', (e) => { if (current === 'library' && libCan() && e.target.closest && e.target.closest('#g a.tile')) e.preventDefault(); });
+document.addEventListener('click', (e) => {   // while ticking, a tap on a design ticks it instead of opening it
+  if (!LSEL || current !== 'library') return; const a = e.target.closest && e.target.closest('#g a.tile'); if (!a) return;
+  e.preventDefault(); e.stopPropagation(); if (Date.now() - LPBLOCK < 800) return;   // the finger lifting after the hold
+  const id = libId(a);
+  if (LSEL.has(id)) LSEL.delete(id); else { if (LSEL.size >= 40) return toast('At most 40 designs at a time.', true); LSEL.add(id); }
+  a.classList.toggle('picked', LSEL.has(id)); libBar();
+}, true);
 
 PAGES.archive = async (view, _a, alive) => {
   setTop('Archive');
@@ -607,7 +710,7 @@ PAGES.approvals = async (view, _a, alive) => {
       : `<button class="btn green full" data-act="approveBatch" data-b="${d.batch_id}">Approve all ${g.length}</button>${canPick ? `<button class="btn amber soft full ball" data-act="bBackAll">Send all back</button>` : ''}`}</div>`);
   });
   flush();
-  QUEUE = order.length ? { ids: order, series: {} } : null;
+  QUEUE = order.length ? { ids: order, series: {}, thumbs: Object.fromEntries(r.items.map((x) => [x.id, x.thumb])) } : null;
   view.innerHTML = out.length ? out.join('') : '<div class="empty"><b>Nothing waiting</b>New uploads, replacements and colour matchings will show here for your approval.</div>';
   hydrate(view);
   // ticks made here or on an opened design: the back button first lets go of them

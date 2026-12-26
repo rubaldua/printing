@@ -38,7 +38,7 @@ function byDay(r, first) {
   first = first || [];
   const all = [].concat(...r.trips.map((t) => t.photos)).filter((p) => !first.includes(p)).sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0)), g = [];
   all.forEach((p) => { const k = dayKey(p.created_at); if (!g.length || g[g.length - 1].k !== k) g.push({ k, photos: [] }); g[g.length - 1].photos.push(p); });
-  MQ = { ids: first.concat(all).map((p) => p.id) }; return g;
+  MQ = { ids: first.concat(all).map((p) => p.id), thumbs: Object.fromEntries(first.concat(all).map((p) => [p.id, p.thumb])) }; return g;
 }
 // photos whose design was deleted: they wait for a new decision, ahead of everything else under New
 const cameBack = (r) => [].concat(...r.trips.map((t) => t.photos)).filter((p) => p.came_back).sort((a, b) => (a.returned_at < b.returned_at ? 1 : a.returned_at > b.returned_at ? -1 : 0));
@@ -189,7 +189,7 @@ function mqNav(m) {
   if (!mqOn(m.id) || MQ.ids.length < 2) return ''; const i = MQ.ids.indexOf(m.id), n = MQ.ids.length;
   return `<div class="qnav"><button data-act="mqStep" data-d="-1" ${i ? '' : 'disabled'} aria-label="Previous">\u2039</button><span>${i + 1} of ${n}</span><button data-act="mqStep" data-d="1" ${i < n - 1 ? '' : 'disabled'} aria-label="Next">\u203A</button></div>`;
 }
-function mqGo(i) { const id = MQ && MQ.ids[i]; if (!id || (M && id === M.id)) return; history.replaceState(null, '', '#/mphoto/' + id); route(); }
+function mqGo(i) { const id = MQ && MQ.ids[i]; if (!id || (M && id === M.id)) return; history.replaceState(null, '', '#/mphoto/' + id); return route(); }
 ACT.mqStep = (el) => { if (M && mqOn(M.id)) mqGo(MQ.ids.indexOf(M.id) + (+el.dataset.d)); };
 function mqNext() {   // this photo has left the list: open the next one, or go back to the list after the last
   if (!M || !mqOn(M.id)) return history.back();
@@ -197,19 +197,12 @@ function mqNext() {   // this photo has left the list: open the next one, or go 
   if (!MQ.ids.length) { MQ = null; return history.back(); }
   mqGo(Math.min(i, MQ.ids.length - 1));
 }
-let MSW = null;
-document.addEventListener('touchstart', (e) => {
-  MSW = null; if (current !== 'mphoto' || !M || !mqOn(M.id) || e.touches.length !== 1) return;
-  if (!$('#sheet').hidden || !$('#viewer').hidden) return;
-  if (e.target.closest('.recbar, .vn, .qnav, .cmp, input, textarea, select')) return;
-  MSW = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
-}, { passive: true });
-document.addEventListener('touchend', (e) => {
-  const s = MSW; MSW = null; if (!s || current !== 'mphoto' || !M || !mqOn(M.id)) return;
-  const c = e.changedTouches[0], dx = c.clientX - s.x, dy = c.clientY - s.y;
-  if (Math.abs(dx) < 70 || Math.abs(dy) > 60 || Date.now() - s.t > 700) return;
-  mqGo(MQ.ids.indexOf(M.id) + (dx < 0 ? 1 : -1));
-}, { passive: true });
+PSWIPE.mphoto = {   // swiping from one market photo to the next
+  on: () => !!M && mqOn(M.id),
+  peek: (dir) => { const id = MQ.ids[MQ.ids.indexOf(M.id) + dir]; return id ? { path: MQ.thumbs && MQ.thumbs[id] } : null; },
+  go: (dir) => mqGo(MQ.ids.indexOf(M.id) + dir),
+  skip: '.recbar, .vn, .qnav, .cmp, input, textarea, select',
+};
 const lateClass = (x) => (x.state !== 'waiting' ? '' : x.days >= 7 ? 'late' : x.days >= 3 ? 'due' : '');
 PAGES.mphoto = async (view, args, alive) => {
   setTop('Market photo', true);
@@ -443,21 +436,32 @@ let DSE = null;   // a sent lot whose photos are being changed: the same shape; 
 let DCUR = null;  // whichever of the two the open sheet is showing
 const dispTime = (d) => new Date(d).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 const dayBefore = (k) => { const d = new Date(k + 'T12:00:00'); d.setDate(d.getDate() - 1); return d.toLocaleDateString('en-CA'); };
+// Dispatch dates open and close. Today and the six days before start open, older dates closed; what is opened or closed by hand is kept on this phone.
+const dayMarks = () => { try { return JSON.parse(localStorage.getItem('printing_days') || '{}') || {}; } catch (e) { return {}; } };
+const dayIsOpen = (k) => { if (DP.q) return true; const m = dayMarks(); if (k in m) return !!m[k]; let e = DP.day; for (let i = 0; i < 6; i++) e = dayBefore(e); return k >= e; };
+const dayBody = (k) => { const d = (DP.days || []).find((x) => x.k === k); return d ? d.items.map(DP.card).join('') : ''; };
+ACT.dayTog = (el) => {
+  const sec = el.closest('.day'), k = sec.dataset.k, open = sec.classList.contains('shut'), body = $('.daylots', sec);
+  if (!DP.q) { const m = dayMarks(); m[k] = open ? 1 : 0; let old = DP.day; for (let i = 0; i < 90; i++) old = dayBefore(old); Object.keys(m).forEach((x) => { if (x < old) delete m[x]; }); try { localStorage.setItem('printing_days', JSON.stringify(m)); } catch (e) { } }
+  sec.classList.toggle('shut', !open); el.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) { body.innerHTML = dayBody(k); hydrate(body); }
+  else { const top = sec.getBoundingClientRect().top, bar = el.getBoundingClientRect().top; body.innerHTML = ''; if (top < bar) window.scrollBy(0, top - bar); }   // closed while its bar was pinned: the bar stays where it is
+};
 PAGES.dispatch = async (view, _a, alive) => {
   setTop('Dispatch'); const pr = isPrinter();
   if (SRV() < 18) { view.innerHTML = '<div class="empty"><b>Not ready yet</b>Dispatch opens after the server update for this version.</div>'; return; }
   view.innerHTML = (pr ? '' : '<input id="dp_q" class="dq" type="search" placeholder="Search lot number" autocomplete="off"><div id="dp_chips"></div>') + '<div id="dp_list"><div class="empty">Loading...</div></div>';
   const load = async () => {
     const r = await rpc('dispatch_list', { p_search: DP.q || null, p_printer: pr ? null : (DP.printer || null), p_limit: 120, p_offset: 0 }); if (!alive()) return;
-    DP.items = r.items; const days = [];
+    DP.items = r.items; DP.day = r.day; const days = []; DP.days = days;
     r.items.forEach((x) => { if (!days.length || days[days.length - 1].k !== x.sent_on) days.push({ k: x.sent_on, items: [] }); days[days.length - 1].items.push(x); });
     const dayName = (k) => (k === r.day ? 'Today' : k === dayBefore(r.day) ? 'Yesterday' : fdate(k));
     const canEdit = (x) => pr && x.can_edit && SRV() >= 19;   // the printer, for the same 2 hours in which he can delete
-    const card = (x) => `<div class="dcard"><div class="row"><div class="grow"><div class="lot">Lot ${esc(x.lot)}</div><div class="small mute">${pr ? '' : esc(x.printer || '') + ' \u00B7 '}${dispTime(x.created_at)}${x.edited_at ? ' \u00B7 edited ' + dispTime(x.edited_at) : ''}</div>${pr && x.can_delete ? `<div class="small mute">${canEdit(x) ? 'Can be changed or deleted till ' : 'Can be deleted till '}${dispTime(x.delete_until)}</div>` : ''}</div>
+    const card = DP.card = (x) => `<div class="dcard"><div class="row"><div class="grow"><div class="lot">Lot ${esc(x.lot)}</div><div class="small mute">${pr ? '' : esc(x.printer || '') + ' \u00B7 '}${dispTime(x.created_at)}${x.edited_at ? ' \u00B7 edited ' + dispTime(x.edited_at) : ''}</div>${pr && x.can_delete ? `<div class="small mute">${canEdit(x) ? 'Can be changed or deleted till ' : 'Can be deleted till '}${dispTime(x.delete_until)}</div>` : ''}</div>
       ${canEdit(x) ? `<button class="btn small soft" data-act="dispEdit" data-id="${x.id}">Edit</button>` : ''}${x.can_delete ? `<button class="btn small line" data-act="dispDelAsk" data-id="${x.id}" style="color:var(--red);border-color:var(--red)">Delete</button>` : ''}</div>
       <div class="dph">${[1, 2, 3].map((c) => { const p = x.photos.find((y) => y.color === c); return p ? `<button type="button" class="dp" data-act="dispView" data-id="${x.id}" data-c="${c}">${img(p.thumb)}<span>Colour ${c}</span></button>` : `<div class="dp none"><span>Colour ${c}<br>not sent</span></div>`; }).join('')}</div></div>`;
     if (!pr) { $('#dp_chips').innerHTML = r.printers.length > 1 ? `<div class="chips"><button class="chip" data-s="">All</button>${r.printers.map((p) => `<button class="chip" data-s="${p.id}">${esc(p.name)} (${p.n})</button>`).join('')}</div>` : ''; chipRow($('#dp_chips'), () => DP.printer, (v) => { DP.printer = v; load(); }); }
-    $('#dp_list').innerHTML = days.length ? days.map((d) => `<section class="day"><h3>${dayName(d.k)} <span class="mute small">\u00B7 ${d.items.length} ${d.items.length === 1 ? 'lot' : 'lots'}</span></h3>${d.items.map(card).join('')}</section>`).join('')
+    $('#dp_list').innerHTML = days.length ? days.map((d) => { const open = dayIsOpen(d.k); return `<section class="day${open ? '' : ' shut'}" data-k="${d.k}"><button type="button" class="dayhead" data-act="dayTog" aria-expanded="${open}"><b>${dayName(d.k)}</b><span>${d.items.length} ${d.items.length === 1 ? 'lot' : 'lots'}</span><i></i></button><div class="daylots">${open ? d.items.map(card).join('') : ''}</div></section>`; }).join('')
       : `<div class="empty"><b>${DP.q ? 'No lot with this number' : pr ? 'Nothing sent yet' : 'No dispatch yet'}</b>${DP.q ? 'Check the number.' : pr ? 'Tap "New dispatch" when you send a lot back: enter its lot number and add a photo of each colour matching.' : 'When a printer sends a lot, it shows here with its lot number and colour photos.'}</div>`;
     hydrate($('#dp_list'));
   };

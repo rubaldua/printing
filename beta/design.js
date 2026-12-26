@@ -265,7 +265,7 @@ function qNav(d) {
   if (!qOn(d.id)) return ''; const i = QUEUE.ids.indexOf(d.id), n = QUEUE.ids.length;
   return `<div class="qnav"><button data-act="qStep" data-d="-1" ${i ? '' : 'disabled'} aria-label="Previous">\u2039</button><span>${i + 1} of ${n} to approve</span><button data-act="qStep" data-d="1" ${i < n - 1 ? '' : 'disabled'} aria-label="Next">\u203A</button></div>`;
 }
-function qGo(i) { const id = QUEUE && QUEUE.ids[i]; if (!id || (D && id === D.id)) return; history.replaceState(null, '', '#/design/' + id); route(); }
+function qGo(i) { const id = QUEUE && QUEUE.ids[i]; if (!id || (D && id === D.id)) return; history.replaceState(null, '', '#/design/' + id); return route(); }
 ACT.qStep = (el) => { if (D && qOn(D.id)) qGo(QUEUE.ids.indexOf(D.id) + (+el.dataset.d)); };
 function qAdvance() {
   const i = QUEUE.ids.indexOf(D.id); if (i >= 0) QUEUE.ids.splice(i, 1);
@@ -422,24 +422,12 @@ ACT.mvGo = (btn) => busy(btn, async () => {
   if (qOn(D.id)) return qAdvance();
   history.replaceState(null, '', '#/approvals'); route();
 });
-let SW = null;
-document.addEventListener('touchstart', (e) => {
-  SW = null; if (current !== 'design' || !D || !qOn(D.id) || e.touches.length !== 1) return;
-  if (!$('#sheet').hidden || !$('#viewer').hidden || $('.crop')) return;
-  if (e.target.closest('.chips, .recbar, .vn, .faces, .minis, .qnav, input, textarea, select')) return;
-  const strip = e.target.closest('.strip');
-  SW = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), strip, sl: strip ? strip.scrollLeft : 0 };
-}, { passive: true });
-document.addEventListener('touchend', (e) => {
-  const s = SW; SW = null; if (!s || current !== 'design' || !D || !qOn(D.id)) return;
-  const c = e.changedTouches[0], dx = c.clientX - s.x, dy = c.clientY - s.y;
-  if (Math.abs(dx) < 70 || Math.abs(dy) > 60 || Date.now() - s.t > 700) return;
-  if (s.strip && s.strip.scrollWidth > s.strip.clientWidth + 4) {   // several photos: the swipe first moves through them
-    const atEnd = s.sl + s.strip.clientWidth >= s.strip.scrollWidth - 4, atStart = s.sl <= 4;
-    if ((dx < 0 && !atEnd) || (dx > 0 && !atStart)) return;
-  }
-  qGo(QUEUE.ids.indexOf(D.id) + (dx < 0 ? 1 : -1));
-}, { passive: true });
+PSWIPE.design = {   // swiping from one design to the next while going through Approvals
+  on: () => !!D && qOn(D.id),
+  peek: (dir) => { const id = QUEUE.ids[QUEUE.ids.indexOf(D.id) + dir]; return id ? { path: QUEUE.thumbs && QUEUE.thumbs[id] } : null; },
+  go: (dir) => qGo(QUEUE.ids.indexOf(D.id) + dir),
+  skip: '.chips, .recbar, .vn, .faces, .minis, .qnav, .bbar, input, textarea, select',
+};
 ACT.selSheet = () => { sheet(`<h2>Selected by</h2>${facePicker('ss_boss', D.selected && D.selected.id, 'No one')}<button class="btn full" style="margin-top:14px" data-act="selGo">Save</button>`); hydrate($('#sheet')); };
 ACT.selGo = (btn) => busy(btn, async () => { await rpc('set_selected', { p_id: D.id, p_boss: faceVal('ss_boss') }); closeSheet(); toast('Saved'); await reloadDesign(); });
 ACT.reject = () => sheet(`<h2>Not selected</h2><p class="mute">${D._cur ? 'The new version will be dropped. The current design stays as it is.' : 'The design goes to the Archive. You can select it later.'}</p><label class="f">Reason (optional)<textarea id="rj_note"></textarea></label><button class="btn full" data-act="rejectGo">Mark as not selected</button>`);
@@ -453,10 +441,12 @@ ACT.selectArchivedGo = (btn) => busy(btn, async () => {
   await rpc('review_version', { p_version: D.versions[0].id, p_action: 'approve', p_series: s || null, p_note: null, p_boss: null, p_later: !s });
   closeSheet(); toast('Approved'); await loadLookups(); await reloadDesign();
 });
-ACT.copySheet = () => {
-  barReset('sheet');
-  const used = D.family.map((f) => f.series), free = S.series.filter((s) => s.active && s.id !== D.series_id && !used.includes(s.name));
-  sheet(`<h2>Use in another series</h2><p class="mute small">${esc(D.code)} stays in ${esc(D.series)}. A linked copy is made in the series you pick. Colours are not copied.</p>
+let CPM = null;   // the designs ticked in the Library, when the sheet is for several of them
+ACT.copySheet = () => copyForm(null);
+function copyForm(ids) {
+  CPM = ids; barReset('sheet');
+  const used = ids ? [] : D.family.map((f) => f.series), free = S.series.filter((s) => s.active && (ids || (s.id !== D.series_id && !used.includes(s.name))));
+  sheet(`<h2>Use in another series</h2><p class="mute small">${ids ? `The ${ids.length} ${ids.length === 1 ? 'design stays where it is' : 'designs stay where they are'}. A linked copy of each is made in the series you pick. A design that is already in that series is left out. Colours are not copied.` : `${esc(D.code)} stays in ${esc(D.series)}. A linked copy is made in the series you pick. Colours are not copied.`}</p>
   <label class="f">Series for the copy<select id="cp_series">${opt('', 'Choose series', true)}${free.map((s) => opt(s.id, seriesLabel(s))).join('')}</select></label>
   <label class="check"><input type="radio" name="cp_mode" value="as_is" checked> As it is</label>
   <label class="check"><input type="radio" name="cp_mode" value="with_changes"> With changes</label>
@@ -464,10 +454,10 @@ ACT.copySheet = () => {
     <div class="small mute" style="margin-bottom:6px">Who asked for the changes?</div>${facePicker('cp_boss', 'me')}
     <label class="f" style="margin-top:12px">What to remove or add<textarea id="cp_note" placeholder="Write it here, or record a voice note below"></textarea></label>${barHtml('sheet', 'attach')}</div>
   <div id="cp_plain"><label class="f">Note (optional)<textarea id="cp_note2"></textarea></label></div>
-  <button class="btn full" style="margin-top:14px" data-act="copyGo">Make the copy</button>`);
+  <button class="btn full" style="margin-top:14px" data-act="copyGo">${ids && ids.length > 1 ? `Make ${ids.length} copies` : 'Make the copy'}</button>`);
   const sync = () => { const ch = $('input[name=cp_mode]:checked').value === 'with_changes'; $('#cp_changes').hidden = !ch; $('#cp_plain').hidden = ch; };
   $$('input[name=cp_mode]').forEach((r) => { r.onchange = sync; }); sync(); barSetup('sheet'); hydrate($('#sheet'));
-};
+}
 ACT.copyGo = (btn) => busy(btn, async () => {
   const mode = $('input[name=cp_mode]:checked').value, ch = mode === 'with_changes', clip = ch ? barClip('sheet') : null, series = val('cp_series');
   if (!series) throw new Error('Choose a series for the copy.');
@@ -477,6 +467,15 @@ ACT.copyGo = (btn) => busy(btn, async () => {
     if (R.state !== 'idle') throw new Error('Finish the recording first.');
     if (!note && !clip) throw new Error('Say what to change, in writing or as a voice note.');
     if (!note) note = 'See the voice note.';
+  }
+  if (CPM) {   // several designs from the Library: each printing company is told once
+    const r = await rpc('copy_many', { p_ids: CPM, p_series: series, p_mode: mode, p_note: note || null, p_boss: boss });
+    let voiceOk = true; if (clip) for (const id of r.ids) { if (!(await attachVoice(Object.assign({}, clip, { path: null }), id))) voiceOk = false; }   // each copy gets its own voice note
+    barReset('sheet'); closeSheet(); await settle(); await loadLookups(); libOff();
+    const k = r.skipped.length, left = k ? ` ${k} left out: already there.` : '';
+    toast(!r.done ? `Nothing copied: ${k === 1 ? 'it is' : 'all ' + k + ' are'} already in ${r.series}.` : !voiceOk ? `${r.done} copied, but the voice note did not upload on all. Open them and record it again.` : (ch ? `${r.done} sent to the printer for changes.` : `${r.done} copied to ${r.series}.`) + left, !r.done || !voiceOk);
+    refreshMe(); if (current === 'library') route();
+    return;
   }
   const r = await rpc('copy_design', { p_id: D.id, p_series: series, p_mode: mode, p_note: note || null, p_boss: boss });
   const voiceOk = await attachVoice(clip, r.id);
@@ -509,13 +508,33 @@ ACT.deleteGo = (btn) => busy(btn, async () => {
 // ------------------------------------------------------------------ photo viewer with pinch zoom
 const V = { paths: [], i: 0, s: 1, x: 0, y: 0, fit: 1, pts: new Map() };
 async function openViewer(paths, i) {
-  V.paths = paths; V.i = i;
+  V.paths = paths; V.i = i; V.urls = {}; V.anim = false;
   const el = $('#viewer'); el.hidden = false;
-  el.innerHTML = `<button class="close" aria-label="Close">\u2715</button><span class="count"></span><img alt="" draggable="false">${paths.length > 1 ? '<button class="nav prev">\u2039</button><button class="nav next">\u203A</button>' : ''}`;
+  el.innerHTML = `<button class="close" aria-label="Close">\u2715</button><span class="count"></span><img alt="" draggable="false"><img class="side" alt="" draggable="false" hidden>${paths.length > 1 ? '<button class="nav prev">\u2039</button><button class="nav next">\u203A</button>' : ''}`;
   $('.close', el).onclick = () => closeViewer();
   if (paths.length > 1) { $('.prev', el).onclick = () => showShot(V.i - 1); $('.next', el).onclick = () => showShot(V.i + 1); }
   if (!history.state || !history.state.viewer) history.pushState({ viewer: 1 }, '');
-  const im = $('img', el); let moved = 0, lastTap = 0, startDist = 0, startS = 1, mid = null, swipe = 0, pull = 0;
+  const im = $('img', el), side = $('img.side', el); let moved = 0, lastTap = 0, startDist = 0, startS = 1, mid = null, swipe = 0, pull = 0, mode = '', t0 = 0;
+  // sideways the photo moves with the finger and the next one comes in beside it; past a quarter of the screen, or on a flick, it lands
+  const GAP = 24, nb = (dir) => { const j = V.i + dir; return j >= 0 && j < V.paths.length && V.urls[j] ? j : -1; };
+  const slide = (dx) => {
+    const dir = dx < 0 ? 1 : -1, j = nb(dir), off = j >= 0 ? dx : dx / 3;   // nothing on that side: it only gives a little
+    im.style.transform = `translate(${V.x + off}px,${V.y}px) scale(${V.s})`;
+    if (j < 0) { side.hidden = true; return; }
+    if (side.dataset.j !== String(j)) { side.dataset.j = j; side.src = V.urls[j]; }
+    side.hidden = false; side.style.transform = `translateX(${off + dir * (el.clientWidth + GAP)}px)`;
+  };
+  const ease = (on) => { im.style.transition = side.style.transition = on ? 'transform .22s cubic-bezier(.2,.7,.2,1)' : ''; };
+  const slideBack = () => { const dir = swipe < 0 ? 1 : -1; V.anim = true; ease(true); apply(); side.style.transform = `translateX(${dir * (el.clientWidth + GAP)}px)`; setTimeout(() => { ease(false); side.hidden = true; V.anim = false; }, 230); };
+  const land = (dir, j) => {
+    V.anim = true; ease(true); im.style.transform = `translate(${V.x - dir * (el.clientWidth + GAP)}px,${V.y}px) scale(${V.s})`; side.style.transform = 'translateX(0px)';
+    V.i = j; $('.count', el).textContent = `${j + 1} / ${V.paths.length}`;
+    setTimeout(() => {   // the photo that came in stays on screen until the main one has taken its place
+      ease(false); im.style.visibility = 'hidden';
+      const done = () => { im.removeEventListener('load', done); V.reset(); im.style.visibility = ''; side.hidden = true; side.dataset.j = ''; V.anim = false; viewerNear(); };
+      im.addEventListener('load', done); im.src = V.urls[j]; setTimeout(() => { if (V.anim && V.i === j) done(); }, 1500);
+    }, 230);
+  };
   const unpull = () => { pull = 0; el.style.background = ''; im.style.transition = 'transform .15s'; im.style.transform = `translate(${V.x}px,${V.y}px) scale(${V.s})`; setTimeout(() => { im.style.transition = ''; }, 170); };
   const apply = () => { im.style.transform = `translate(${V.x}px,${V.y}px) scale(${V.s})`; };
   const clamp = () => {
@@ -524,20 +543,29 @@ async function openViewer(paths, i) {
   };
   V.reset = () => { V.fit = Math.min(el.clientWidth / im.naturalWidth, el.clientHeight / im.naturalHeight) || 1; V.s = V.fit; clamp(); apply(); };
   const zoomAt = (ns, cx, cy) => { ns = Math.max(V.fit, Math.min(V.fit * 6, ns)); V.x = cx - (cx - V.x) * (ns / V.s); V.y = cy - (cy - V.y) * (ns / V.s); V.s = ns; clamp(); apply(); };
-  el.onpointerdown = (e) => { if (e.target.tagName === 'BUTTON') return; el.setPointerCapture(e.pointerId); V.pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; swipe = 0; pull = 0;
+  el.onpointerdown = (e) => { if (e.target.tagName === 'BUTTON' || V.anim) return; try { el.setPointerCapture(e.pointerId); } catch (x) { } V.pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; swipe = 0; pull = 0; mode = ''; t0 = Date.now();
     if (V.pts.size === 2) { const [a, b] = [...V.pts.values()]; startDist = Math.hypot(a.x - b.x, a.y - b.y); startS = V.s; mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; } };
   el.onpointermove = (e) => { const p = V.pts.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
     if (V.pts.size === 2) { const [a, b] = [...V.pts.values()]; const dist = Math.hypot(a.x - b.x, a.y - b.y); if (startDist > 0) zoomAt(startS * dist / startDist, mid.x, mid.y); }
     else if (V.s > V.fit * 1.02) { V.x += dx; V.y += dy; clamp(); apply(); }
     else {   // at normal size: sideways goes to the next photo, pulling down closes
       swipe += dx; pull += dy;
-      if (pull > 14 && pull > Math.abs(swipe)) { im.style.transform = `translate(${V.x}px,${V.y + pull}px) scale(${V.s * Math.max(0.8, 1 - pull / 1400)})`; el.style.background = `rgba(8,12,20,${Math.max(0.2, 0.96 - pull / 420)})`; }
+      if (!mode && Math.abs(swipe) + Math.abs(pull) > 10) mode = Math.abs(swipe) > Math.abs(pull) ? 'x' : 'y';
+      if (mode === 'x') { if (V.paths.length > 1) slide(swipe); }
+      else if (pull > 14 && pull > Math.abs(swipe)) { im.style.transform = `translate(${V.x}px,${V.y + pull}px) scale(${V.s * Math.max(0.8, 1 - pull / 1400)})`; el.style.background = `rgba(8,12,20,${Math.max(0.2, 0.96 - pull / 420)})`; }
     } };
   el.onpointerup = el.onpointercancel = (e) => { if (!V.pts.has(e.pointerId)) return; V.pts.delete(e.pointerId);
-    if (V.pts.size === 0) { if (pull > 110 && pull > Math.abs(swipe)) { pull = 0; el.style.background = ''; closeViewer(); return; }
+    if (V.pts.size === 0) {
+      if (mode === 'x' && V.paths.length > 1) {
+        const dir = swipe < 0 ? 1 : -1, j = nb(dir), far = Math.abs(swipe) > el.clientWidth / 4 || (Date.now() - t0 < 300 && Math.abs(swipe) > 40);
+        if (j >= 0 && far) land(dir, j);
+        else if (j < 0 && Math.abs(swipe) > 70 && V.i + dir >= 0 && V.i + dir < V.paths.length) { apply(); showShot(V.i + dir); }   // its link is not ready yet: open it the plain way
+        else slideBack();
+        mode = ''; return;
+      }
+      if (pull > 110 && pull > Math.abs(swipe)) { pull = 0; el.style.background = ''; closeViewer(); return; }
       if (pull > 14) unpull();
-      if (Math.abs(swipe) > 70 && Math.abs(swipe) > Math.abs(pull) && V.paths.length > 1) showShot(V.i + (swipe < 0 ? 1 : -1));
-      else if (moved < 12) { const now = Date.now(); if (now - lastTap < 320) { zoomAt(V.s > V.fit * 1.5 ? V.fit : V.fit * 2.8, e.clientX, e.clientY); lastTap = 0; } else lastTap = now; } } };
+      if (moved < 12) { const now = Date.now(); if (now - lastTap < 320) { zoomAt(V.s > V.fit * 1.5 ? V.fit : V.fit * 2.8, e.clientX, e.clientY); lastTap = 0; } else lastTap = now; } } };
   el.onwheel = (e) => { e.preventDefault(); zoomAt(V.s * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY); };
   im.onload = () => V.reset();
   await showShot(i);
@@ -545,7 +573,13 @@ async function openViewer(paths, i) {
 async function showShot(i) {
   if (i < 0 || i >= V.paths.length) return; V.i = i;
   const el = $('#viewer'); $('.count', el).textContent = V.paths.length > 1 ? `${i + 1} / ${V.paths.length}` : '';
-  const [u] = await linkFor([V.paths[i]]); const im = $('img', el); if (im && u) im.src = u;
+  const [u] = await linkFor([V.paths[i]]); const im = $('img', el); if (im && u) { V.urls[i] = u; im.src = u; }
+  viewerNear();
+}
+async function viewerNear() {   // the photos on either side are fetched ahead, so they can slide in with the finger
+  const paths = V.paths, want = [V.i - 1, V.i + 1].filter((j) => j >= 0 && j < paths.length && !V.urls[j]); if (!want.length) return;
+  const us = await linkFor(want.map((j) => paths[j])); if (V.paths !== paths) return;
+  want.forEach((j, n) => { if (us[n]) { V.urls[j] = us[n]; new Image().src = us[n]; } });
 }
 function closeViewer(fromPop) {
   const el = $('#viewer'); if (el.hidden) return; el.hidden = true; el.innerHTML = ''; V.pts.clear();
