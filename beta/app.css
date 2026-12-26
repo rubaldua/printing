@@ -443,3 +443,4 @@ html[lang="hi"] .tabs a, html[lang="pa"] .tabs a { line-height: 1.35; }
 .bbar > b { font-size: 15px; }
 #app:has(.bbar) #view { padding-bottom: calc(140px + var(--safe-b, 0px)); }
 @media (min-width: 720px) { .bbar { left: 50%; right: auto; transform: translateX(-50%); width: 560px; } }
+.card.batch .ball { margin-top: 8px; } .bselrow { gap: 8px; }

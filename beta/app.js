@@ -602,9 +602,9 @@ PAGES.approvals = async (view, _a, alive) => {
     out.push(`<div class="card batch${pk ? ' picking' : ''}" data-b="${d.batch_id}"><h3>${g.length} designs together \u00B7 ${esc(g[0].printer || '')}</h3>${who ? sel(who) : ''}<div class="minis">${g.map((x) => `<a class="mini${pk && pk.has(x.id) ? ' picked' : ''}" href="#/design/${x.id}" data-id="${x.id}">${img(x.thumb)}${pk ? `<span class="tk" role="button" data-act="bTick" data-id="${x.id}">${pk.has(x.id) ? '\u2713' : ''}</span>` : ''}</a>`).join('')}</div>
       <div class="small mute" style="margin-bottom:8px">${pk ? 'Tap a circle to tick a design. Tap a photo to open it: you can tick it there too, and swipe to the next.' : 'Tap a photo to go through them one by one: swipe for the next, and the next opens by itself after you decide.' + (canPick ? ' Hold a photo to tick several.' : '')}</div>
       <label class="f">${pk ? 'Series for the ticked ones' : 'Series for all'}<select id="bs_${d.batch_id}">${seriesOptions(same, 'Decide later (series pending)')}</select></label>
-      ${pk ? `<div class="row bselrow"><b class="grow bcount">${pk.size} selected</b><button class="btn line small" data-act="bCancel">Cancel</button></div>
+      ${pk ? `<div class="row bselrow"><b class="grow bcount">${pk.size} selected</b><button class="btn line small" data-act="bAll">${pk.size === g.length ? 'Untick all' : 'Select all'}</button><button class="btn line small" data-act="bCancel">Cancel</button></div>
         <div class="row bacts"><button class="btn green grow" data-act="bApprove" ${pk.size ? '' : 'disabled'}>Approve</button><button class="btn amber soft grow" data-act="bBack" ${pk.size ? '' : 'disabled'}>Send back</button><button class="btn line grow" data-act="bReject" ${pk.size ? '' : 'disabled'}>Not selected</button></div>`
-      : `<button class="btn green full" data-act="approveBatch" data-b="${d.batch_id}">Approve all ${g.length}</button>`}</div>`);
+      : `<button class="btn green full" data-act="approveBatch" data-b="${d.batch_id}">Approve all ${g.length}</button>${canPick ? `<button class="btn amber soft full ball" data-act="bBackAll">Send all back</button>` : ''}`}</div>`);
   });
   flush();
   QUEUE = order.length ? { ids: order, series: {} } : null;
@@ -621,10 +621,24 @@ function bOff() {   // Back on the batch lets go of the ticks; opening one of it
   BSEL = null; if (current === 'approvals' && /^#\/approvals/.test(location.hash)) bRedraw();
 }
 ACT.bCancel = () => { BSEL = null; tickOff(); bRedraw(); };
+const bShow = (card) => {   // the ticks, the count and the buttons of a batch card follow BSEL
+  const n = BSEL.ids.size, all = $$('a.mini', card);
+  all.forEach((a) => { const on = BSEL.ids.has(a.dataset.id), tk = $('.tk', a); a.classList.toggle('picked', on); if (tk) tk.textContent = on ? '\u2713' : ''; });
+  $('.bcount', card).textContent = n + ' selected'; $$('.bacts .btn', card).forEach((b) => { b.disabled = !n; });
+  const ab = $('[data-act="bAll"]', card); if (ab) ab.textContent = n === all.length ? 'Untick all' : 'Select all';
+};
+ACT.bAll = (el) => {   // every design of the batch, or none when all are ticked already
+  if (!BSEL) return; const card = el.closest('.card.batch'), ids = $$('a.mini', card).map((a) => a.dataset.id);
+  if (BSEL.ids.size === ids.length) BSEL.ids.clear(); else ids.forEach((id) => BSEL.ids.add(id));
+  bShow(card);
+};
+ACT.bBackAll = (el) => {   // the whole batch goes back with one note or voice note
+  const ids = $$('a.mini', el.closest('.card.batch')).map((a) => a.dataset.id);
+  if (ids.length) openSendBack('many', ids, `Send back ${ids.length} ${ids.length === 1 ? 'design' : 'designs'}`, 'What you write or say here goes to every design in the batch.');
+};
 ACT.bTick = (el) => {
   if (!BSEL) return; const id = el.dataset.id, on = !BSEL.ids.has(id); if (on) BSEL.ids.add(id); else BSEL.ids.delete(id);
-  el.textContent = on ? '\u2713' : ''; el.parentNode.classList.toggle('picked', on);
-  const card = el.closest('.card.batch'), n = BSEL.ids.size; $('.bcount', card).textContent = n + ' selected'; $$('.bacts .btn', card).forEach((b) => { b.disabled = !n; });
+  bShow(el.closest('.card.batch'));
 };
 let BLP = null;
 document.addEventListener('pointerdown', (e) => {
